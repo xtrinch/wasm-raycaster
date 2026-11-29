@@ -307,13 +307,16 @@ steps, set in `Camera`. It is a step count, not a distance.
   is also found and drawn.
 - **Sprite and model cells.** On every 5th column (`column % 5 == 0`), each cell the ray
   enters is checked with `World::occupied`. Occupied cells go into `occupied_cells` with the
-  `HiddenHeights` on entering the cell: once the eye's story is done, the heights of the run
+  `BlockedHeights` taken when the ray enters the cell: the range of heights (z, in world
+  units) at which the walls and slabs this ray has already passed, all nearer than the cell,
+  block its view of the cell and everything farther. Once the eye's story is done, those are
+  the heights of the run
   of done stories around it (or everything above or below, if slabs finished them).
 - **After all columns:**
-  - The cells are deduplicated in a `HashMap`, keeping the heights hidden from every ray that
+  - The cells are deduplicated in a `HashMap`, keeping the heights blocked for every ray that
     reached the cell (the intersection of their ranges).
   - Sprites and models are collected from those cells, except those entirely within the
-    hidden heights (a sprite spans `z` to `z + height`, a model `World::model_heights`).
+    blocked heights (a sprite spans `z` to `z + height`, a model `World::model_heights`).
     Sprites get their Euclidean distances.
   - Model ids are sorted and deduplicated.
   - `column_depth[column]` is the perpendicular distance of the farthest wall that finished a

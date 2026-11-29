@@ -211,20 +211,24 @@ pub struct Sprite {
     pub z: f32, // height of its bottom in world units; a wall hit's is its story's floor
 }
 
-// A range of heights in world units that walls hide from a ray past some point. Sprites and
-// models entirely inside it are hidden there.
+// For one screen column's ray, taken when the ray enters a cell: the range of heights at which
+// the walls and slabs the ray has already passed block the view. Those walls and slabs are all
+// nearer to the eye than this cell. Heights are z in world units, as for every position: the
+// ground is 0 and story k runs from k to k + 1. A sprite or model in this cell, or any cell
+// farther along this ray, whose whole height lies from `bottom` to `top` cannot be seen in this
+// screen column. NONE blocks no height; ALL blocks every height.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HiddenHeights {
+pub struct BlockedHeights {
     pub bottom: f32,
     pub top: f32,
 }
 
-impl HiddenHeights {
-    pub const NONE: HiddenHeights = HiddenHeights {
+impl BlockedHeights {
+    pub const NONE: BlockedHeights = BlockedHeights {
         bottom: f32::INFINITY,
         top: f32::NEG_INFINITY,
     };
-    pub const ALL: HiddenHeights = HiddenHeights {
+    pub const ALL: BlockedHeights = BlockedHeights {
         bottom: f32::NEG_INFINITY,
         top: f32::INFINITY,
     };

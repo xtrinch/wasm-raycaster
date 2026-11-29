@@ -1,5 +1,5 @@
 use helpers::{
-    get_bits, get_grid_value, has_bit_set, to_fixed, to_fixed_i64, Cell, HiddenHeights,
+    get_bits, get_grid_value, has_bit_set, to_fixed, to_fixed_i64, BlockedHeights, Cell,
     ScreenTriangle, SpritePart, Texture, TranslationResult, FIXED_ONE, FIXED_SHIFT,
 };
 pub use helpers::{
@@ -189,8 +189,8 @@ pub const RENDER_PASS_COUNT: usize = 5;
 
 // Casts one screen column's ray through every story at once. Returns the depth that hides
 // everything behind it in the column (infinite when walls of some story can show past it),
-// the column data, the cells holding sprites or models with the heights hidden from this
-// column when the ray reached them, and the wall, door and window hits.
+// the column data, the cells holding sprites or models with the heights blocked from this
+// column's view when the ray reached them, and the wall, door and window hits.
 pub fn raycast_column(
     column: i32,
     position: &Position,
@@ -203,7 +203,7 @@ pub fn raycast_column(
 ) -> (
     f32,
     [i32; 7],
-    Vec<(Cell, HiddenHeights)>,
+    Vec<(Cell, BlockedHeights)>,
     SmallVec<[Sprite; 4]>,
 ) {
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
@@ -211,7 +211,7 @@ pub fn raycast_column(
     // through the other stories to find walls visible over, under or beyond it. Above the top
     // story there is no eye's story.
     let eye_story = position.eye_story().filter(|&story| story < stories);
-    let mut occupied_cells: Vec<(Cell, HiddenHeights)> = Vec::new();
+    let mut occupied_cells: Vec<(Cell, BlockedHeights)> = Vec::new();
     let mut segment_hits: SmallVec<[Sprite; 4]> = SmallVec::new();
 
     // x-coordinate in camera space
@@ -335,10 +335,11 @@ pub fn raycast_column(
         let slabs: SmallVec<[bool; 8]> = (1..=stories)
             .map(|plane| slab_at(values[plane - 1], values.get(plane).copied().unwrap_or(0)))
             .collect();
-        // Heights hidden from this column on entering the cell: once the eye's story is done,
-        // the run of finished stories around it, or everything a slab finished.
-        let hidden = match eye_story.filter(|_| hit) {
-            None => HiddenHeights::NONE,
+        // The heights (z) at which the walls and slabs this ray has already passed block its
+        // view of this cell and everything farther: once the eye's story is done, the run of
+        // finished stories around it, or everything a slab finished.
+        let blocked = match eye_story.filter(|_| hit) {
+            None => BlockedHeights::NONE,
             Some(eye) => {
                 let mut low = eye;
                 while low > 0 && !open[low - 1] {
@@ -348,7 +349,7 @@ pub fn raycast_column(
                 while high < stories && !open[high] {
                     high += 1;
                 }
-                HiddenHeights {
+                BlockedHeights {
                     bottom: if slab_below {
                         f32::NEG_INFINITY
                     } else {
@@ -755,7 +756,7 @@ pub fn raycast_column(
         // TODO: check more smartly
         if !skip_sprites_and_writes && column % 5 == 0 {
             if world.occupied(&(map_x, map_y)) {
-                let _ = occupied_cells.push(((map_x, map_y), hidden));
+                let _ = occupied_cells.push(((map_x, map_y), blocked));
             }
         }
 
@@ -822,7 +823,7 @@ pub fn draw_walls_raycast(
     let data: Vec<(
         f32,
         [i32; 7],
-        Vec<(Cell, HiddenHeights)>,
+        Vec<(Cell, BlockedHeights)>,
         SmallVec<[Sprite; 4]>,
     )> = (0..width)
         .into_par_iter()
@@ -842,19 +843,20 @@ pub fn draw_walls_raycast(
         })
         .collect();
 
-    // Each reached cell with the heights hidden from every ray that reached it.
-    let mut reached_cells: HashMap<Cell, HiddenHeights> = HashMap::new();
+    // Each reached cell with the heights (z) blocked along every ray that reached it: a height
+    // stays blocked only if it is blocked along all of them.
+    let mut reached_cells: HashMap<Cell, BlockedHeights> = HashMap::new();
     for (_, _, occupied_cells, _) in &data {
-        for &(cell, hidden) in occupied_cells {
-            let all = reached_cells.entry(cell).or_insert(HiddenHeights::ALL);
-            all.bottom = all.bottom.max(hidden.bottom);
-            all.top = all.top.min(hidden.top);
+        for &(cell, blocked) in occupied_cells {
+            let all = reached_cells.entry(cell).or_insert(BlockedHeights::ALL);
+            all.bottom = all.bottom.max(blocked.bottom);
+            all.top = all.top.min(blocked.top);
         }
     }
 
-    for (cell, hidden) in &reached_cells {
-        // Only what reaches out of the hidden heights can show.
-        let shows = |bottom: f32, top: f32| bottom < hidden.bottom || top > hidden.top;
+    for (cell, blocked) in &reached_cells {
+        // Only what reaches out of the blocked heights can show.
+        let shows = |bottom: f32, top: f32| bottom < blocked.bottom || top > blocked.top;
         found_sprites.extend(
             world
                 .sprites_at(cell)
