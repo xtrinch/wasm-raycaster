@@ -26,7 +26,7 @@ fn camera(x: f32, y: f32, z: f32, pitch: i32) -> Position {
         plane_y: 0.0,
         pitch,
         z,
-        plane_y_initial: 1.1,
+        plane_length: 1.1,
     }
 }
 

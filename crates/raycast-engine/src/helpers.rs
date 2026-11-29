@@ -161,32 +161,34 @@ impl CollisionCells {
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
 pub struct Position {
-    pub x: f32,
+    pub x: f32, // World units; one grid cell is 1 by 1.
     pub y: f32,
-    pub map_x: i32,
+    pub map_x: i32, // The grid cell holding x/y: x.floor() and y.floor().
     pub map_y: i32,
-    pub dir_x: f32,
+    pub dir_x: f32, // View direction, a unit vector.
     pub dir_y: f32,
-    pub plane_x: f32,
+    pub plane_x: f32, // Camera plane, perpendicular to dir; its length sets the field of view.
     pub plane_y: f32,
-    pub pitch: i32,
-    pub z: f32, // Feet height in world units, like x and y.
-    pub plane_y_initial: f32,
+    pub pitch: i32,        // Horizon offset in screen pixels; positive looks up.
+    pub z: f32,            // Feet height in world units, like x and y.
+    pub plane_length: f32, // Length of the camera plane; the passes scale depths by it.
 }
 
 // The player's position, view and hover state. Only Player's methods change them, so every
 // move goes through collision; render reads them through position().
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
-    pub(crate) x: f32,
+    pub(crate) x: f32, // World units; one grid cell is 1 by 1.
     pub(crate) y: f32,
     pub(crate) z: f32, // Feet height in world units; ground is 0, wall tops are 1.
-    pub(crate) dir_x: f32,
+    pub(crate) dir_x: f32, // View direction, a unit vector.
     pub(crate) dir_y: f32,
-    pub(crate) plane_x: f32,
+    pub(crate) plane_x: f32, // Camera plane, perpendicular to dir; its length sets the field of view.
     pub(crate) plane_y: f32,
-    pub(crate) pitch: f32,           // Screen pixels; positive looks up.
-    pub(crate) plane_y_initial: f32, // basically direction vector length; TODO
+    pub(crate) pitch: f32, // Screen pixels; positive looks up.
+    // Length of the camera plane, set at spawn; rotating keeps it. TODO: it is the larger of
+    // |plane_x| and |plane_y|, which is the true length only for a spawn view along an axis.
+    pub(crate) plane_length: f32,
     // Stay hovering after G/H is released; landing switches gravity back on.
     pub(crate) jetpack_active: bool,
 }

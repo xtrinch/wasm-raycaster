@@ -554,7 +554,7 @@ pub fn raycast_column(
         perp_wall_dist += side_dist_y - delta_dist_y;
     }
 
-    perp_wall_dist = perp_wall_dist * position.plane_y_initial;
+    perp_wall_dist = perp_wall_dist * position.plane_length;
 
     let col_data = [0, column, 0, 0, 0, hit as i32, hit_type as i32];
 
@@ -744,7 +744,7 @@ pub fn draw_ceiling_floor_raycast(
                 }
                 // A flat surface has the same forward depth across an entire screen row.
                 let distance = (eye - surface_height) * width as f32 * 0.5 / p;
-                let row_distance = distance / position.plane_y_initial;
+                let row_distance = distance / position.plane_length;
                 // Skip the horizon and intersections behind or too close to the camera.
                 if !distance.is_finite() || row_distance <= 0.02 {
                     continue;
@@ -826,10 +826,10 @@ pub fn translate_coordinate_to_camera(
     let half_width = width / 2;
 
     // inverse camera matrix calculation
-    let transform_x = inv_det * (position.dir_y * point_dx - position.dir_x * point_dy)
-        / position.plane_y_initial;
+    let transform_x =
+        inv_det * (position.dir_y * point_dx - position.dir_x * point_dy) / position.plane_length;
     let transform_y = (inv_det * (-position.plane_y * point_dx + position.plane_x * point_dy))
-        / position.plane_y_initial;
+        / position.plane_length;
 
     let screen_x = ((half_width as f32) * (1.0 + (transform_x / transform_y))) as i32;
 
@@ -1165,7 +1165,7 @@ pub fn draw_meshes(
     let eye = position.z + 0.5;
     // Same scale as translate_coordinate_to_camera, so depths compare with walls and sprites.
     let scale = (position.plane_x * position.dir_y - position.dir_x * position.plane_y).abs()
-        / position.plane_y_initial;
+        / position.plane_length;
     // Fixed sun direction; surfaces are lit from either side so winding order does not matter.
     let light = [0.4, 0.3, 0.866_f32];
 
@@ -1435,7 +1435,7 @@ impl Player {
             plane_x,
             plane_y,
             pitch: 0.0,
-            plane_y_initial: plane_x.abs().max(plane_y.abs()),
+            plane_length: plane_x.abs().max(plane_y.abs()),
             jetpack_active: false,
         }
     }
@@ -1453,7 +1453,7 @@ impl Player {
             plane_y: self.plane_y,
             pitch: self.pitch as i32,
             z: self.z,
-            plane_y_initial: self.plane_y_initial,
+            plane_length: self.plane_length,
         }
     }
 

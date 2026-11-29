@@ -92,7 +92,7 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
 - **Directions.** An `east` segment runs along y and a `north` segment runs along x. The
   player spawns at (4, 4) facing north, which is −y (`gameLoop.ts`).
 - **Camera** uses the classic DDA raycaster vectors: `dir` is the view direction, `plane` is
-  the camera plane, and `plane_y_initial` is the plane's length at spawn. Depths are
+  the camera plane, and `plane_length` is the plane's length at spawn. Depths are
   normalized by it.
 - **Pitch** is an integer pixel offset of the horizon (`middle_view_y = height/2 + pitch`),
   which is y-shearing, not a real camera rotation. `Player::look` clamps it to ±200, and
@@ -355,7 +355,7 @@ There are two depth structures:
 | `column_depth` (`columnDepthRef`) | per column | wall raycast (∞ when above walls) | sprite edge trimming only |
 
 Both buffers hold perpendicular depth on the same scale:
-`scale = |plane_x·dir_y − dir_x·plane_y| / plane_y_initial`. That scale is what lets a wall
+`scale = |plane_x·dir_y − dir_x·plane_y| / plane_length`. That scale is what lets a wall
 stripe, a sprite, a floor pixel and a mesh pixel be compared directly. The test
 `quad_matches_sprite_projection` enforces it.
 

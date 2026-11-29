@@ -28,7 +28,7 @@ fn a_new_player_looks_level_and_is_not_hovering() {
     assert!(!player.jetpack_active());
     let position = player.position();
     assert_eq!((position.map_x, position.map_y), (1, 2));
-    assert_eq!(position.plane_y_initial, 1.1);
+    assert_eq!(position.plane_length, 1.1);
 }
 
 #[test]
