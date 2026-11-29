@@ -7,7 +7,7 @@ pub use helpers::{
     TextureMap, TextureMetaMap, TextureType,
 };
 use smallvec::SmallVec;
-pub use world::World;
+pub use world::{World, PLANE_FOOTPRINT_BIT};
 pub use world_helpers::{
     Area, Direction, Mesh, Model, Placement, Segment, SegmentKind, SpritePlacement,
 };
@@ -986,6 +986,7 @@ pub fn draw_ceiling_floor_raycast(
     let ray_dir_x_dist = ray_dir_x1 - ray_dir_x0;
     let ray_dir_y_dist = ray_dir_y1 - ray_dir_y0;
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
+    let (plane_masks, planes_used) = (world.plane_masks(), world.planes_used());
     let eye = position.eye();
     let middle_view_y = height as f32 * 0.5 + position.pitch as f32;
 
@@ -1053,6 +1054,19 @@ pub fn draw_ceiling_floor_raycast(
                 if is_floor != looking_down {
                     continue;
                 }
+                // The plane mask bits of cells where this surface can draw anything: the ground's
+                // floor, road or wall bottoms; a slab's top or underside; or bare wall tops.
+                let surface_bits: u64 = if is_ground {
+                    1 | 1 << PLANE_FOOTPRINT_BIT
+                } else if wall_tops {
+                    1 << (PLANE_FOOTPRINT_BIT as usize + plane)
+                } else {
+                    1 << plane
+                };
+                // Nothing anywhere has this surface.
+                if planes_used & surface_bits == 0 {
+                    continue;
+                }
                 let below = story_layer(map_data, map_width, plane as i32 - 1);
                 let above = story_layer(map_data, map_width, plane as i32);
                 // A flat surface has the same forward depth across an entire screen row.
@@ -1082,6 +1096,13 @@ pub fn draw_ceiling_floor_raycast(
                     if distance < *z {
                         let map_x = (world_x >> FIXED_SHIFT) as i32;
                         let map_y = (world_y >> FIXED_SHIFT) as i32;
+                        // Nothing of this surface in this cell: one read instead of two.
+                        let mask = get_grid_value(map_x, map_y, map_width as i32, plane_masks);
+                        if mask & surface_bits == 0 {
+                            world_x += floor_step_x;
+                            world_y += floor_step_y;
+                            continue;
+                        }
                         // The cell in the story above the plane and in the story below it.
                         let value = get_grid_value(map_x, map_y, map_width as i32, above);
                         let below_value = if is_ground {
