@@ -200,10 +200,6 @@ pub fn raycast_column(
     wall_texture_width: i32,
     skip_sprites_and_writes: bool,
     stop_at_window: bool,
-    // The story holding the eye, or None above the top story. Its first wall or door hides
-    // the rest of that story; the ray continues through the other stories to find walls
-    // visible over, under or beyond it.
-    eye_story: Option<usize>,
 ) -> (
     f32,
     [i32; 7],
@@ -211,6 +207,9 @@ pub fn raycast_column(
     SmallVec<[Sprite; 4]>,
 ) {
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
+    // The eye's story's first wall or door hides the rest of that story; the ray continues
+    // through the other stories to find walls visible over, under or beyond it.
+    let eye_story = position.eye_story(stories);
     let mut occupied_cells: Vec<(Cell, HiddenHeights)> = Vec::new();
     let mut segment_hits: SmallVec<[Sprite; 4]> = SmallVec::new();
 
@@ -819,11 +818,6 @@ pub fn draw_walls_raycast(
     found_sprites: &mut SmallVec<[Sprite; 1024]>,
     found_models: &mut Vec<u32>, // models in cells the rays reached, each listed once
 ) {
-    let stories = world.stories();
-    // Above the top story, or above its walls' tops, there is no eye story.
-    let eye = position.z + EYE_HEIGHT;
-    let eye_story = Some(eye.floor() as usize)
-        .filter(|&story| story < stories && eye - (story as f32) < 1.0 - SLAB_THICKNESS);
     let data: Vec<(
         f32,
         [i32; 7],
@@ -841,7 +835,6 @@ pub fn draw_walls_raycast(
                 wall_texture_width,
                 false,
                 false,
-                eye_story,
             );
 
             (perp_wall_dist, col_data, occupied_cells, segment_hits)
@@ -941,6 +934,21 @@ pub const SLAB_THICKNESS: f32 = 0.1;
 // story's 0.9 ceiling is 2.7 m. The renderers and movement all use it.
 pub const EYE_HEIGHT: f32 = 0.55;
 
+impl Position {
+    // Height of the eyes in world units.
+    pub fn eye(&self) -> f32 {
+        self.z + EYE_HEIGHT
+    }
+
+    // The story the eyes are in, whose walls hide the rest of it; None above the top story
+    // or above its walls' tops, where walls hide nothing behind them.
+    pub fn eye_story(&self, stories: usize) -> Option<usize> {
+        let eye = self.eye();
+        Some(eye.floor() as usize)
+            .filter(|&story| story < stories && eye - (story as f32) < 1.0 - SLAB_THICKNESS)
+    }
+}
+
 // Walls, doors and windows all stop one slab thickness under their story's top, slab or not:
 // 0.9 of a story, as a sprite height in percent of one story.
 const WALL_HEIGHT_PERCENT: i32 = 90;
@@ -975,7 +983,7 @@ pub fn draw_ceiling_floor_raycast(
     let ray_dir_x_dist = ray_dir_x1 - ray_dir_x0;
     let ray_dir_y_dist = ray_dir_y1 - ray_dir_y0;
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
-    let eye = position.z + EYE_HEIGHT;
+    let eye = position.eye();
     let middle_view_y = height as f32 * 0.5 + position.pitch as f32;
 
     let road_texture_data = Texture {
@@ -1164,8 +1172,7 @@ pub fn translate_coordinate_to_camera(
     let scale = height as f32 / (transform_y * (aspect_ratio * 2.0));
     // to control the pitch/jump; the eyes sit EYE_HEIGHT above the feet, which are this far
     // above the bottom
-    let bottom =
-        (half_height + position.pitch) as f32 + (position.z + EYE_HEIGHT - point_z) * scale;
+    let bottom = (half_height + position.pitch) as f32 + (position.eye() - point_z) * scale;
     // since each sprite has a certain height (e.g. 1.1 of the 1 normal height), we multiply by that
     let top = bottom - height_multiplier * scale;
     // Rows whose centres lie between the two. Each edge is rounded once from its exact height,
@@ -1490,7 +1497,7 @@ pub fn draw_meshes(
     }
     let half_width = (width / 2) as f32;
     let middle_view_y = height as f32 * 0.5 + position.pitch as f32;
-    let eye = position.z + EYE_HEIGHT;
+    let eye = position.eye();
     // Same scale as translate_coordinate_to_camera, so depths compare with walls and sprites.
     let scale = (position.plane_x * position.dir_y - position.dir_x * position.plane_y).abs()
         / position.plane_length;

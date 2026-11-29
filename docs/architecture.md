@@ -265,7 +265,8 @@ steps, set in `Camera`. It is a step count, not a distance.
 
 - **Stories.** The ray reads every story's layer at each cell. A story is done at the first
   wall or door that hides the rest of it:
-  - in the eye's story (the eye is at `z + EYE_HEIGHT`), any wall or door;
+  - in the eye's story (`Position::eye_story`; the eye, `Position::eye`, is at
+    `z + EYE_HEIGHT`), any wall or door;
   - in a story above or below it, one no nearer than where the next story towards the eye
     was done, since that story's wall then covers the gap above or below this one;
   - when the eye's story is done and every cell so far had a slab over it (or under it), all

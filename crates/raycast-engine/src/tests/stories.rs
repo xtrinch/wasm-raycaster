@@ -165,17 +165,7 @@ fn a_gap_shows_the_edge_of_the_slab_beyond_it() {
     let world = build(6, 2, &two_stories(true));
     let width = 41;
     let position = player_at(3.5, 3.9, 0.0).position();
-    let (_, _, _, hits) = raycast_column(
-        width / 2,
-        &position,
-        &world,
-        width,
-        40,
-        64,
-        false,
-        false,
-        Some(0),
-    );
+    let (_, _, _, hits) = raycast_column(width / 2, &position, &world, width, 40, 64, false, false);
     let edges: Vec<&Sprite> = hits
         .iter()
         .filter(|hit| hit.r#type == TextureType::ROOF as i32)
@@ -191,18 +181,8 @@ fn a_gap_shows_the_edge_of_the_slab_beyond_it() {
 fn middle_ray(world: &World, z: f32) -> (f32, SmallVec<[Sprite; 4]>) {
     let width = 41;
     let position = player_at(3.5, 4.5, z).position();
-    let eye_story = Some((z + 0.5).floor() as usize).filter(|&story| story < world.stories());
-    let (depth, _, _, hits) = raycast_column(
-        width / 2,
-        &position,
-        world,
-        width,
-        40,
-        64,
-        false,
-        false,
-        eye_story,
-    );
+    let (depth, _, _, hits) =
+        raycast_column(width / 2, &position, world, width, 40, 64, false, false);
     (depth, hits)
 }
 
@@ -334,7 +314,6 @@ fn wall_hits(world: &World, y: f32, south: bool) -> Vec<(i32, i32, f32)> {
         64,
         false,
         false,
-        Some(0),
     );
     let mut found: Vec<(i32, i32, f32)> = hits
         .iter()
@@ -398,17 +377,7 @@ fn a_wall_end_past_a_slab_ends_at_its_underside_like_the_rest_of_the_wall() {
     // An even width, so the middle column looks exactly north at the stub's south face.
     let width = 40;
     let position = player_at(3.05, 4.5, 0.0).position();
-    let (_, _, _, hits) = raycast_column(
-        width / 2,
-        &position,
-        &world,
-        width,
-        40,
-        64,
-        false,
-        false,
-        Some(0),
-    );
+    let (_, _, _, hits) = raycast_column(width / 2, &position, &world, width, 40, 64, false, false);
     let stub: Vec<i32> = hits
         .iter()
         .filter(|hit| hit.r#type == TextureType::WALL as i32)

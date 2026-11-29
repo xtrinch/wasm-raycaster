@@ -86,6 +86,16 @@
 - Verify rendering and navigation in a browser when possible. Report toolchain
   limitations and distinguish measured FPS from performance expectations.
 
+## Pull requests
+- Describe the code changes in detail, file by file: for each changed function, type or
+  constant, what it does now and why. A reviewer should be able to follow the diff from
+  the description alone.
+- Show how a new feature is configured or used, with an example from the level or API.
+- Report measured performance against `main` with its method, and say what each number
+  means (for example "ms per frame; +2% is 2% slower"). Keep estimates separate.
+- List the tests added or changed, and what was checked in the browser.
+- Keep the description current: update it when later commits change the code.
+
 ## Rendering and gameplay changes
 - Keep pixel loops in Rust and retain Rayon parallelism. Allocate large buffers
   once in `Camera`, not each frame. Upload static geometry once at initialization.
