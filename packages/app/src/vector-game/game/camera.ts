@@ -173,15 +173,7 @@ export class Camera {
     }
 
     render(
-      player.position.x,
-      player.position.y,
-      player.position.dir_x,
-      player.position.dir_y,
-      player.position.plane_x,
-      player.position.plane_y,
-      player.position.pitch,
-      player.position.z,
-      player.position.plane_y_initial,
+      player.wasmPlayer,
       this.pixelsRef.ptr,
       this.columnDepthRef.ptr,
       this.map.world,

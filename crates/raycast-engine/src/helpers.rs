@@ -174,6 +174,23 @@ pub struct Position {
     pub plane_y_initial: f32,
 }
 
+// The player's position, view and hover state. Only Player's methods change them, so every
+// move goes through collision; render reads them through position().
+#[derive(Clone, Copy, Debug)]
+pub struct Player {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) z: f32, // Feet height in world units; ground is 0, wall tops are 1.
+    pub(crate) dir_x: f32,
+    pub(crate) dir_y: f32,
+    pub(crate) plane_x: f32,
+    pub(crate) plane_y: f32,
+    pub(crate) pitch: f32,           // Screen pixels; positive looks up.
+    pub(crate) plane_y_initial: f32, // Camera plane length at the start.
+    // Hovering after G/H; landing switches gravity back on.
+    pub(crate) jetpack_active: bool,
+}
+
 // Data structures
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Sprite {

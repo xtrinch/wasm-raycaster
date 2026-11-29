@@ -1,6 +1,6 @@
 // The wasm-bindgen API the TypeScript game calls. It turns JavaScript values and raw buffer
 // pointers into engine types and slices, and engine results back into JavaScript values.
-use engine::{Background, Mesh, Placement, Position, TextureMap, TextureMetaMap, World};
+use engine::{Background, Mesh, Placement, Player, TextureMap, TextureMetaMap, World};
 use js_sys::Float32Array;
 use raycast_engine as engine;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -30,15 +30,7 @@ pub enum TextureType {
 #[wasm_bindgen]
 #[inline(never)]
 pub fn render(
-    x: f32,
-    y: f32,
-    dir_x: f32,
-    dir_y: f32,
-    plane_x: f32,
-    plane_y: f32,
-    pitch: i32,
-    z: f32,
-    plane_y_initial: f32,
+    player: &WasmPlayer, // the camera: position, view and pitch
     render_img: *mut u8,
     column_depth_array: *mut f32,
     world: &WasmWorld, // grid, sprites and models
@@ -53,19 +45,7 @@ pub fn render(
     depth_array: *mut f32, // Nearest floor, ceiling, roof or mesh depth per pixel
     pass_times_array: *mut f32, // RENDER_PASS_COUNT milliseconds, one per pass in run order
 ) {
-    let position = Position {
-        x,
-        y,
-        dir_x,
-        dir_y,
-        plane_x,
-        plane_y,
-        pitch,
-        z,
-        plane_y_initial,
-        map_x: x.floor() as i32,
-        map_y: y.floor() as i32,
-    };
+    let position = player.0.position();
     let pixels = width as usize * height as usize;
     let img_slice = unsafe { from_raw_parts_mut(render_img, pixels * 4) };
     let column_depth = unsafe { from_raw_parts_mut(column_depth_array, width as usize) };
@@ -98,48 +78,95 @@ fn now_ms() -> f64 {
         .map_or(0.0, |performance| performance.now())
 }
 
-// Apply vertical movement and collisions; return [feet height, landed flag].
+// The player as JavaScript sees it. TypeScript turns input into distances and angles and
+// calls these methods; Rust applies collision and keeps the result. The getters are for
+// display only.
 #[wasm_bindgen]
-pub fn move_vertical(
-    x: f32,               // Player's world x coordinate.
-    y: f32,               // Player's world y coordinate.
-    z: f32,               // Feet height in world units.
-    distance: f32,        // Requested vertical travel in world units; positive means up.
-    fall_distance: f32,   // Downward travel to apply when gravity is active.
-    jetpack_active: bool, // Hover instead of applying gravity while airborne.
-    world: &WasmWorld,    // Grid and solid models.
-) -> Float32Array {
-    let (next_z, landed) =
-        engine::move_vertical(x, y, z, distance, fall_distance, jetpack_active, &world.0);
-    Float32Array::from(&[next_z, if landed { 1.0 } else { 0.0 }][..])
-}
-
-// Move along the view direction unless a wall, window or solid model is in the way.
-#[wasm_bindgen]
-pub fn walk(
-    x: f32,
-    y: f32,
-    dir_x: f32,
-    dir_y: f32,
-    z: f32,            // Feet height; feet at or above a box's top pass over it.
-    distance: f32,     // Requested travel in world units; negative walks back.
-    world: &WasmWorld, // Grid and solid models.
-) -> Float32Array {
-    let (x, y) = engine::walk(x, y, dir_x, dir_y, z, distance, &world.0);
-    Float32Array::from(&[x, y][..])
-}
+pub struct WasmPlayer(Player);
 
 #[wasm_bindgen]
-pub fn rotate_view(
-    angle: f32, // Radians to turn; positive turns left.
-    dir_x: f32,
-    dir_y: f32,
-    plane_x: f32,
-    plane_y: f32,
-) -> Float32Array {
-    let (dir_x, dir_y, plane_x, plane_y) =
-        engine::rotate_view(angle, dir_x, dir_y, plane_x, plane_y);
-    Float32Array::from(&[dir_x, dir_y, plane_x, plane_y][..])
+impl WasmPlayer {
+    #[wasm_bindgen(constructor)]
+    pub fn new(x: f32, y: f32, z: f32, dir_x: f32, dir_y: f32, plane_x: f32, plane_y: f32) -> Self {
+        Self(Player::new(x, y, z, dir_x, dir_y, plane_x, plane_y))
+    }
+
+    /// Radians to turn; positive turns left.
+    pub fn rotate(&mut self, angle: f32) {
+        self.0.rotate(angle);
+    }
+
+    /// World units along the view; negative walks back.
+    pub fn walk(&mut self, distance: f32, world: &WasmWorld) {
+        self.0.walk(distance, &world.0);
+    }
+
+    /// World units up (positive) or down, then fall_distance of gravity unless hovering.
+    #[wasm_bindgen(js_name = moveVertical)]
+    pub fn move_vertical(&mut self, distance: f32, fall_distance: f32, world: &WasmWorld) {
+        self.0.move_vertical(distance, fall_distance, &world.0);
+    }
+
+    /// Like moveVertical, but switches hovering on first; landing switches it off.
+    pub fn fly(&mut self, distance: f32, fall_distance: f32, world: &WasmWorld) {
+        self.0.fly(distance, fall_distance, &world.0);
+    }
+
+    /// Screen pixels to pitch the view; positive looks up.
+    pub fn look(&mut self, delta: f32) {
+        self.0.look(delta);
+    }
+
+    /// Pixels to bring the pitch back towards level.
+    #[wasm_bindgen(js_name = levelPitch)]
+    pub fn level_pitch(&mut self, amount: f32) {
+        self.0.level_pitch(amount);
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn x(&self) -> f32 {
+        self.0.x()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn y(&self) -> f32 {
+        self.0.y()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn z(&self) -> f32 {
+        self.0.z()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn dir_x(&self) -> f32 {
+        self.0.dir_x()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn dir_y(&self) -> f32 {
+        self.0.dir_y()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn plane_x(&self) -> f32 {
+        self.0.plane_x()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn plane_y(&self) -> f32 {
+        self.0.plane_y()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn pitch(&self) -> f32 {
+        self.0.pitch()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn jetpack_active(&self) -> bool {
+        self.0.jetpack_active()
+    }
 }
 
 #[wasm_bindgen]

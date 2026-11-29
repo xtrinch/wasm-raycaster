@@ -24,8 +24,10 @@
   alongside the existing types; keep rendering behavior in
   `crates/raycast-engine/src/lib.rs` unless a separate move is requested.
 - Keep movement physics and collision decisions in Rust: wall blocking, roof
-  support, ceiling limits, landing and gravity. TypeScript handles input, hover
-  state and applying Rust's returned position; do not duplicate collision rules there.
+  support, ceiling limits, landing and gravity. The engine's `Player` owns the
+  player's position, view, pitch and hover state and changes them only through its
+  methods. TypeScript handles input and calls those methods; it keeps a copy of the
+  position for display only. Do not duplicate collision rules there.
 - Calculate requested movement distances from speed and frame time in TypeScript;
   pass distances into Rust, as with `walk`, rather than passing frame time.
 - `packages/app/src/vector-game/game/` owns the TypeScript game state, input,
