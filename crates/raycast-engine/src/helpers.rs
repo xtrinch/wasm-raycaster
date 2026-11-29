@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 use std::collections::HashMap;
 
 // Texture ids the render passes look up. The game's wasm TextureType mirrors these values.
@@ -211,27 +212,63 @@ pub struct Sprite {
     pub z: f32, // height of its bottom in world units; a wall hit's is its story's floor
 }
 
-// For one screen column's ray, taken when the ray enters a cell: the range of heights at which
-// the walls and slabs the ray has already passed block the view. Those walls and slabs are all
-// nearer to the eye than this cell. Heights are z in world units, as for every position: the
-// ground is 0 and story k runs from k to k + 1. A sprite or model in this cell, or any cell
-// farther along this ray, whose whole height lies from `bottom` to `top` cannot be seen in this
-// screen column. NONE blocks no height; ALL blocks every height.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BlockedHeights {
-    pub bottom: f32,
-    pub top: f32,
+// A sprite or model that some ray found not hidden: a sprite by its cell and its index there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FoundObject {
+    Sprite(Cell, usize),
+    Model(u32),
 }
 
-impl BlockedHeights {
-    pub const NONE: BlockedHeights = BlockedHeights {
-        bottom: f32::INFINITY,
-        top: f32::NEG_INFINITY,
-    };
-    pub const ALL: BlockedHeights = BlockedHeights {
-        bottom: f32::NEG_INFINITY,
-        top: f32::INFINITY,
-    };
+// Which rows of one screen column something solid already fills, one bit per row, top row 0.
+pub struct FilledRows {
+    bits: SmallVec<[u64; 32]>,
+    rows: i32,
+}
+
+impl FilledRows {
+    pub fn new(rows: i32) -> Self {
+        Self {
+            bits: SmallVec::from_elem(0, (rows.max(0) as usize).div_ceil(64)),
+            rows,
+        }
+    }
+
+    // The rows from first to end, end excluded, clipped to the screen.
+    fn clip(&self, first: i32, end: i32) -> (usize, usize) {
+        (
+            first.clamp(0, self.rows) as usize,
+            end.clamp(0, self.rows) as usize,
+        )
+    }
+
+    // Each word's mask for the rows from first to end that fall in it.
+    fn words(first: usize, end: usize) -> impl Iterator<Item = (usize, u64)> {
+        (first / 64..end.div_ceil(64)).map(move |word| {
+            let low = first.max(word * 64) - word * 64;
+            let high = end.min(word * 64 + 64) - word * 64;
+            let mask = if high - low == 64 {
+                u64::MAX
+            } else {
+                ((1u64 << (high - low)) - 1) << low
+            };
+            (word, mask)
+        })
+    }
+
+    pub fn fill(&mut self, first: i32, end: i32) {
+        let (first, end) = self.clip(first, end);
+        if first < end {
+            for (word, mask) in Self::words(first, end) {
+                self.bits[word] |= mask;
+            }
+        }
+    }
+
+    // Whether every row from first to end is filled; true when none of them is on screen.
+    pub fn all_filled(&self, first: i32, end: i32) -> bool {
+        let (first, end) = self.clip(first, end);
+        first >= end || Self::words(first, end).all(|(word, mask)| self.bits[word] & mask == mask)
+    }
 }
 
 pub struct TranslationResult {

@@ -163,9 +163,19 @@ fn a_slab_blocks_walking_into_its_thickness() {
 fn a_gap_shows_the_edge_of_the_slab_beyond_it() {
     // From under the gap, looking north out of it: the slab at height 1 starts at y = 3.
     let world = build(6, 2, &two_stories(true));
-    let width = 41;
+    let width = 401;
     let position = player_at(3.5, 3.9, 0.0).position();
-    let (_, _, _, hits) = raycast_column(width / 2, &position, &world, width, 40, 64, false, false);
+    let (_, _, _, hits) = raycast_column(
+        width / 2,
+        &position,
+        &world,
+        width,
+        width,
+        40,
+        64,
+        false,
+        false,
+    );
     let edges: Vec<&Sprite> = hits
         .iter()
         .filter(|hit| hit.r#type == TextureType::ROOF as i32)
@@ -179,10 +189,19 @@ fn a_gap_shows_the_edge_of_the_slab_beyond_it() {
 // The middle column's ray from (3.5, 4.5) looking north, with feet at z: past a ground story
 // wall at y = 1 to 1.1 and an upper story wall at y = 0 to 0.1.
 fn middle_ray(world: &World, z: f32) -> (f32, SmallVec<[Sprite; 4]>) {
-    let width = 41;
+    let width = 401;
     let position = player_at(3.5, 4.5, z).position();
-    let (depth, _, _, hits) =
-        raycast_column(width / 2, &position, world, width, 40, 64, false, false);
+    let (depth, _, _, hits) = raycast_column(
+        width / 2,
+        &position,
+        world,
+        width,
+        width,
+        40,
+        64,
+        false,
+        false,
+    );
     (depth, hits)
 }
 
@@ -265,7 +284,7 @@ fn place_box(world: &mut World, x: f64, y: f64, z: f64, tall: f64) -> u32 {
 
 // The models the wall raycast finds from (3.5, 4.5) looking north.
 fn found_models(world: &World) -> Vec<u32> {
-    let width = 40;
+    let width = 400;
     let mut column_depth = vec![0.0; width as usize];
     let mut sprites: SmallVec<[Sprite; 1024]> = SmallVec::new();
     let mut found = Vec::new();
@@ -273,6 +292,7 @@ fn found_models(world: &World) -> Vec<u32> {
         &player_at(3.5, 4.5, 0.0).position(),
         &mut column_depth,
         width,
+        width, // a square screen
         40,
         64,
         world,
@@ -300,7 +320,7 @@ fn past_a_ground_wall_only_models_reaching_out_of_the_ground_story_are_found() {
 // The middle column's wall and slab-edge hits from (3.5, y) looking north, or south when
 // turned, as texture type, height and bottom.
 fn wall_hits(world: &World, y: f32, south: bool) -> Vec<(i32, i32, f32)> {
-    let width = 41;
+    let width = 401;
     let mut player = player_at(3.5, y, 0.0);
     if south {
         player.rotate(PI);
@@ -310,6 +330,7 @@ fn wall_hits(world: &World, y: f32, south: bool) -> Vec<(i32, i32, f32)> {
         &player.position(),
         world,
         width,
+        width, // a square screen
         40,
         64,
         false,
@@ -375,9 +396,19 @@ fn a_wall_end_past_a_slab_ends_at_its_underside_like_the_rest_of_the_wall() {
         ],
     );
     // An even width, so the middle column looks exactly north at the stub's south face.
-    let width = 40;
+    let width = 400;
     let position = player_at(3.05, 4.5, 0.0).position();
-    let (_, _, _, hits) = raycast_column(width / 2, &position, &world, width, 40, 64, false, false);
+    let (_, _, _, hits) = raycast_column(
+        width / 2,
+        &position,
+        &world,
+        width,
+        width,
+        40,
+        64,
+        false,
+        false,
+    );
     let stub: Vec<i32> = hits
         .iter()
         .filter(|hit| hit.r#type == TextureType::WALL as i32)
