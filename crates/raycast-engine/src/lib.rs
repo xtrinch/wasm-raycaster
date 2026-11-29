@@ -47,8 +47,6 @@ pub fn render(
     now_ms: impl Fn() -> f64, // a clock in milliseconds, used only for pass_times
 ) {
     let position = *position;
-    let map_data = world.grid();
-    let map_width = world.size();
 
     let wall_texture_meta = sprites_texture_meta_map
         .get_map()
@@ -135,9 +133,7 @@ pub fn render(
         ceiling_texture_meta.height,
         road_texture_meta.width,
         road_texture_meta.height,
-        map_data,
-        map_width,
-        world.stories(),
+        world,
         roof_texture,
         roof_texture_meta.width,
         roof_texture_meta.height,
@@ -147,8 +143,6 @@ pub fn render(
     draw_walls_raycast(
         &position,
         column_depth,
-        map_data,
-        map_width,
         width,
         range,
         wall_texture_meta.width,
@@ -200,13 +194,10 @@ pub const RENDER_PASS_COUNT: usize = 5;
 pub fn raycast_column(
     column: i32,
     position: &Position,
-    map_data: &[u64], // every story's layer, ground first
-    map_width: usize, // Needed to index into 1D map
-    stories: usize,
+    world: &World, // every story's grid layer, and the cells holding sprites or models
     width: i32,
     range: i8,
     wall_texture_width: i32,
-    render_cells: Option<&World>, // records cells holding sprites or models
     skip_sprites_and_writes: bool,
     stop_at_window: bool,
     // The story holding the eye, or None above the top story. Its first wall or door hides
@@ -219,6 +210,7 @@ pub fn raycast_column(
     Vec<(Cell, HiddenHeights)>,
     SmallVec<[Sprite; 4]>,
 ) {
+    let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
     let mut occupied_cells: Vec<(Cell, HiddenHeights)> = Vec::new();
     let mut segment_hits: SmallVec<[Sprite; 4]> = SmallVec::new();
 
@@ -301,6 +293,8 @@ pub fn raycast_column(
     };
 
     let position_coord = Coord::from([position.x, position.y]);
+    // Ray parameter for a thousandth of a world unit back towards the eye.
+    let step_back = 0.001 / (ray_dir_x * ray_dir_x + ray_dir_y * ray_dir_y).sqrt();
 
     // local pre-initialized while/for loop variables
     let mut bit_width = 0;
@@ -385,7 +379,11 @@ pub fn raycast_column(
 
         // Entering a cell whose slab the last cell lacked, the ray meets the slab's edge: a face
         // one slab thick on the cell's side, at the top of the story below the plane.
-        if let Some(previous) = previous_slabs.as_ref().filter(|_| !skip_sprites_and_writes) {
+        let mut edges: SmallVec<[(usize, Sprite); 2]> = SmallVec::new();
+        if let Some(previous) = previous_slabs
+            .as_ref()
+            .filter(|previous| !skip_sprites_and_writes && **previous != slabs)
+        {
             for plane in 1..=stories {
                 let story = plane - 1;
                 if !slabs[story] || previous[story] || !open[story] || out_of_sight(story, hit) {
@@ -414,9 +412,13 @@ pub fn raycast_column(
                     fract: if side == 0 { y.fract() } else { x.fract() },
                     z: plane as f32 - SLAB_THICKNESS,
                 };
-                segment_hits.push(edge);
+                edges.push((story, edge));
             }
         }
+
+        // The nearest wall or door of each story in this cell, kept only when it has slab edges.
+        let mut nearest_wall: Option<SmallVec<[f32; 8]>> =
+            (!edges.is_empty()).then(|| SmallVec::from_elem(MAX, stories));
 
         for &story in &order {
             if !open[story] || out_of_sight(story, hit) {
@@ -623,12 +625,32 @@ pub fn raycast_column(
 
                             // add to visible sprites
                             if !skip_sprites_and_writes {
-                                segment_hits.push(Sprite {
+                                let slab_in = |cell: (i32, i32)| {
+                                    if cell == (map_x, map_y) {
+                                        slabs[story]
+                                    } else {
+                                        slab_at(
+                                            story_value(cell.0, cell.1, story as i32),
+                                            story_value(cell.0, cell.1, story as i32 + 1),
+                                        )
+                                    }
+                                };
+                                // A wall with a slab on either side ends at the slab's underside,
+                                // seen from either side: the slab over its own cell, or over the
+                                // cell it borders across its thickness.
+                                let (low_side, high_side) = if is_east {
+                                    ((map_x - 1, map_y), (map_x + 1, map_y))
+                                } else {
+                                    ((map_x, map_y - 1), (map_x, map_y + 1))
+                                };
+                                let under_slab = slab_in((map_x, map_y))
+                                    || (offset1 <= 0.001 && slab_in(low_side))
+                                    || (offset1 + thickness >= 0.999 && slab_in(high_side));
+                                let wall = Sprite {
                                     x: local_intersection_coord.x,
                                     y: local_intersection_coord.y,
                                     angle: 0,
-                                    // Under a slab, it ends at the slab's underside.
-                                    height: if slabs[story] {
+                                    height: if under_slab {
                                         ((1.0 - SLAB_THICKNESS) * 100.0).round() as i32
                                     } else {
                                         100
@@ -641,7 +663,23 @@ pub fn raycast_column(
                                     dy: 0.,
                                     fract,
                                     z: story as f32,
-                                });
+                                };
+                                // Seen from open air, the slab's edge shows above it as a band.
+                                let front = (
+                                    (local_intersection_coord.x - ray_dir_x * step_back).floor()
+                                        as i32,
+                                    (local_intersection_coord.y - ray_dir_y * step_back).floor()
+                                        as i32,
+                                );
+                                if under_slab && !slab_in(front) {
+                                    segment_hits.push(Sprite {
+                                        height: (SLAB_THICKNESS * 100.0).round() as i32,
+                                        r#type: TextureType::ROOF as i32,
+                                        z: story as f32 + 1.0 - SLAB_THICKNESS,
+                                        ..wall.clone()
+                                    });
+                                }
+                                segment_hits.push(wall);
                             }
                         }
                     }
@@ -651,6 +689,9 @@ pub fn raycast_column(
             // handle thick wall
             if value == 1 {
                 story_hit = true;
+            }
+            if let Some(nearest_wall) = nearest_wall.as_mut() {
+                nearest_wall[story] = if value == 1 { 0.0 } else { distance };
             }
 
             // The next story towards the eye; above every story, the one above this one.
@@ -695,12 +736,21 @@ pub fn raycast_column(
             }
         }
 
+        // A wall or door of the same story flush with a slab edge, or in front of it, hides it.
+        if let Some(nearest_wall) = nearest_wall {
+            segment_hits.extend(
+                edges
+                    .into_iter()
+                    .filter(|(story, edge)| edge.distance < nearest_wall[*story] - 0.001)
+                    .map(|(_, edge)| edge),
+            );
+        }
         previous_slabs = Some(slabs);
 
         // only add coord if sprites or models exist in it;
         // TODO: check more smartly
         if !skip_sprites_and_writes && column % 5 == 0 {
-            if render_cells.is_some_and(|cells| cells.occupied(&(map_x, map_y))) {
+            if world.occupied(&(map_x, map_y)) {
                 let _ = occupied_cells.push(((map_x, map_y), hidden));
             }
         }
@@ -758,16 +808,14 @@ pub fn raycast_column(
 pub fn draw_walls_raycast(
     position: &Position,
     column_depth: &mut [f32],
-    map_data: &[u64],
-    map_width: usize, // Needed to index into 1D map
     width: i32,
     range: i8,
     wall_texture_width: i32,
-    render_cells: &World,
+    world: &World, // grid, sprites and models
     found_sprites: &mut SmallVec<[Sprite; 1024]>,
     found_models: &mut Vec<u32>, // models in cells the rays reached, each listed once
 ) {
-    let stories = render_cells.stories();
+    let stories = world.stories();
     // Eyes sit half a world unit above the feet; above the top story there is no eye story.
     let eye_story = Some((position.z + 0.5).floor() as usize).filter(|&story| story < stories);
     let data: Vec<(
@@ -781,13 +829,10 @@ pub fn draw_walls_raycast(
             let (perp_wall_dist, col_data, occupied_cells, segment_hits) = raycast_column(
                 column,
                 position,
-                map_data,
-                map_width,
-                stories,
+                world,
                 width,
                 range,
                 wall_texture_width,
-                Some(render_cells),
                 false,
                 false,
                 eye_story,
@@ -811,14 +856,14 @@ pub fn draw_walls_raycast(
         // Only what reaches out of the hidden heights can show.
         let shows = |bottom: f32, top: f32| bottom < hidden.bottom || top > hidden.top;
         found_sprites.extend(
-            render_cells
+            world
                 .sprites_at(cell)
                 .iter()
                 .filter(|sprite| shows(sprite.z, sprite.z + sprite.height as f32 / 100.0))
                 .cloned(),
         );
-        found_models.extend(render_cells.models_at(cell).iter().filter(|&&model| {
-            render_cells
+        found_models.extend(world.models_at(cell).iter().filter(|&&model| {
+            world
                 .model_heights(model)
                 .is_some_and(|(bottom, top)| shows(bottom, top))
         }));
@@ -904,9 +949,7 @@ pub fn draw_ceiling_floor_raycast(
     ceiling_texture_height: i32,
     road_texture_width: i32,
     road_texture_height: i32,
-    map_data: &[u64], // every story's layer, ground first
-    map_width: usize,
-    stories: usize,
+    world: &World,             // every story's layer of the grid
     roof_texture_array: &[u8], // Concrete pixels for roofs, wall tops and bare slab undersides.
     roof_texture_width: i32,
     roof_texture_height: i32,
@@ -918,6 +961,7 @@ pub fn draw_ceiling_floor_raycast(
     let ray_dir_y1 = position.dir_y + position.plane_y;
     let ray_dir_x_dist = ray_dir_x1 - ray_dir_x0;
     let ray_dir_y_dist = ray_dir_y1 - ray_dir_y0;
+    let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
     // Eyes sit half a world unit above the player's feet.
     let eye = 0.5 + position.z;
     let middle_view_y = height as f32 * 0.5 + position.pitch as f32;
@@ -1752,6 +1796,11 @@ impl Player {
 
     pub fn jetpack_active(&self) -> bool {
         self.jetpack_active
+    }
+
+    // The story the feet are in; above the top story, the top story.
+    pub fn story(&self, world: &World) -> usize {
+        (self.z.max(0.0).floor() as usize).min(world.stories() - 1)
     }
 
     // Turn by angle radians; positive turns left.

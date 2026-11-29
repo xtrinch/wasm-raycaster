@@ -165,13 +165,10 @@ fn a_gap_shows_the_edge_of_the_slab_beyond_it() {
     let (_, _, _, hits) = raycast_column(
         width / 2,
         &position,
-        world.grid(),
-        world.size(),
-        world.stories(),
+        &world,
         width,
         40,
         64,
-        Some(&world),
         false,
         false,
         Some(0),
@@ -195,13 +192,10 @@ fn middle_ray(world: &World, z: f32) -> (f32, SmallVec<[Sprite; 4]>) {
     let (depth, _, _, hits) = raycast_column(
         width / 2,
         &position,
-        world.grid(),
-        world.size(),
-        world.stories(),
+        world,
         width,
         40,
         64,
-        Some(world),
         false,
         false,
         eye_story,
@@ -295,8 +289,6 @@ fn found_models(world: &World) -> Vec<u32> {
     draw_walls_raycast(
         &player_at(3.5, 4.5, 0.0).position(),
         &mut column_depth,
-        world.grid(),
-        world.size(),
         width,
         40,
         64,
@@ -320,4 +312,71 @@ fn past_a_ground_wall_only_models_reaching_out_of_the_ground_story_are_found() {
         let expected = if gap { vec![tall, upstairs] } else { vec![] };
         assert_eq!(found_models(&world), expected, "gap: {gap}");
     }
+}
+
+// The middle column's wall and slab-edge hits from (3.5, y) looking north, or south when
+// turned, as texture type, height and bottom.
+fn wall_hits(world: &World, y: f32, south: bool) -> Vec<(i32, i32, f32)> {
+    let width = 41;
+    let mut player = player_at(3.5, y, 0.0);
+    if south {
+        player.rotate(PI);
+    }
+    let (_, _, _, hits) = raycast_column(
+        width / 2,
+        &player.position(),
+        world,
+        width,
+        40,
+        64,
+        false,
+        false,
+        Some(0),
+    );
+    let mut found: Vec<(i32, i32, f32)> = hits
+        .iter()
+        .map(|hit| (hit.r#type, hit.height, hit.z))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+#[test]
+fn a_wall_beside_a_slab_ends_at_its_underside_with_the_edge_above_it_outside() {
+    // A roofed room over rows 3 to 5, open air over rows 0 to 2, and its north wall at
+    // y = 2.9 to 3, in the open-air cells.
+    let world = build(
+        6,
+        1,
+        &[
+            area(0, 0, 6, 3, true, false, 0),
+            area(0, 3, 6, 3, true, true, 0),
+            wall(0.0, 2.9, 6.0, 0),
+        ],
+    );
+    let short_wall = (TextureType::WALL as i32, 90, 0.0);
+    let edge = (TextureType::ROOF as i32, 10, 1.0 - SLAB_THICKNESS);
+    // From inside it ends at the ceiling; from outside the slab's edge shows above it.
+    assert_eq!(wall_hits(&world, 4.5, false), vec![short_wall]);
+    assert_eq!(wall_hits(&world, 0.5, true), vec![short_wall, edge]);
+    // A wall with no slab on either side is the full story.
+    let garden = build(
+        6,
+        1,
+        &[area(0, 0, 6, 6, true, false, 0), wall(0.0, 2.9, 6.0, 0)],
+    );
+    assert_eq!(
+        wall_hits(&garden, 0.5, true),
+        vec![(TextureType::WALL as i32, 100, 0.0)]
+    );
+}
+
+#[test]
+fn the_players_story_is_where_the_feet_are() {
+    let world = World::new(3, 2);
+    assert_eq!(player_at(1.5, 1.5, 0.0).story(&world), 0);
+    assert_eq!(player_at(1.5, 1.5, 0.99).story(&world), 0);
+    assert_eq!(player_at(1.5, 1.5, 1.0).story(&world), 1);
+    // Above the top story, the top story.
+    assert_eq!(player_at(1.5, 1.5, 3.5).story(&world), 1);
 }

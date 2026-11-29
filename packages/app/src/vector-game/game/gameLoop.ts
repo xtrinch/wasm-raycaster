@@ -93,6 +93,6 @@ export class GameLoop {
   findSpawnPoint() {
     // return new Player(x + 0.5, y + 0.5, -1, 0, 0, 0.66); // original
     // return new Player(4, 4, 0, -1, 0, 0, 1.1); // looking east
-    return new Player(4, 4, 0, 0, -1, -1.1, 0); // looking north
+    return new Player(4, 4, 0, 0, -1, -1.1, 0, this.map.world); // looking north
   }
 }

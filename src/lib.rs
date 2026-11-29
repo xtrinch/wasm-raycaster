@@ -167,6 +167,11 @@ impl WasmPlayer {
     pub fn jetpack_active(&self) -> bool {
         self.0.jetpack_active()
     }
+
+    /// The story the feet are in; above the top story, the top story.
+    pub fn story(&self, world: &WasmWorld) -> usize {
+        self.0.story(&world.0)
+    }
 }
 
 #[wasm_bindgen]

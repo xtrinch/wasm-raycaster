@@ -274,11 +274,18 @@ fn model_footprints_register_every_cell_they_touch() {
 fn only_models_in_cells_the_rays_reach_are_found() {
     // A 9 by 9 grid with a thin north wall along y = 2 across every column.
     let size = 9;
-    let mut grid = vec![0u64; size * size];
-    for x in 0..size {
-        grid[2 * size + x] = 0x0A10_1041;
-    }
     let mut world = World::new(size, 1);
+    world
+        .add(Placement::Segment(Segment {
+            kind: SegmentKind::Wall,
+            direction: Direction::North,
+            x: 0.0,
+            y: 2.0,
+            length: size as f64,
+            thickness: 0.1,
+            story: 0,
+        }))
+        .unwrap();
     let in_front = place_model(&mut world, 4.5, 3.5, 0.3, 0.3); // x 4.2..4.8, y 3.2..3.8
     place_model(&mut world, 4.5, 1.5, 0.3, 0.3); // behind the wall
     place_model(&mut world, 4.5, 5.5, 0.3, 0.3); // behind the camera
@@ -296,8 +303,6 @@ fn only_models_in_cells_the_rays_reach_are_found() {
     draw_walls_raycast(
         &position,
         &mut column_depth,
-        &grid,
-        size,
         width,
         20,
         64,
