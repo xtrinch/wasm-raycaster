@@ -3,7 +3,6 @@
 use engine::{Background, Mesh, Placement, Position, TextureMap, TextureMetaMap, World};
 use js_sys::Float32Array;
 use raycast_engine as engine;
-use std::f32::consts::PI;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use wasm_bindgen::prelude::*;
 
@@ -132,25 +131,15 @@ pub fn walk(
 
 #[wasm_bindgen]
 pub fn rotate_view(
-    frame_time: f32,
-    multiplier: i32,
+    angle: f32, // Radians to turn; positive turns left.
     dir_x: f32,
     dir_y: f32,
     plane_x: f32,
     plane_y: f32,
 ) -> Float32Array {
-    let rot_speed = 0.8 * PI * frame_time * multiplier as f32;
-
-    let (sin_r, cos_r) = rot_speed.sin_cos(); // more efficient than separate .sin() and .cos()
-
-    let new_dir_x = dir_x * cos_r - dir_y * sin_r;
-    let new_dir_y = dir_x * sin_r + dir_y * cos_r;
-
-    let new_plane_x = plane_x * cos_r - plane_y * sin_r;
-    let new_plane_y = plane_x * sin_r + plane_y * cos_r;
-
-    // Avoid heap allocation by creating a fixed-size array
-    Float32Array::from(&[new_dir_x, new_dir_y, new_plane_x, new_plane_y][..])
+    let (dir_x, dir_y, plane_x, plane_y) =
+        engine::rotate_view(angle, dir_x, dir_y, plane_x, plane_y);
+    Float32Array::from(&[dir_x, dir_y, plane_x, plane_y][..])
 }
 
 #[wasm_bindgen]

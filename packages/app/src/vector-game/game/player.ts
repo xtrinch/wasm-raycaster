@@ -56,10 +56,10 @@ export class Player {
     makeAutoObservable(this);
   }
 
-  public rotate = (frameTime: number, multiplier: number) => {
+  // Positive angles (radians) turn left.
+  public rotate = (angle: number) => {
     const [dir_x, dir_y, plane_x, plane_y] = rotate_view(
-      frameTime,
-      multiplier,
+      angle,
       this.position.dir_x,
       this.position.dir_y,
       this.position.plane_x,
@@ -139,8 +139,9 @@ export class Player {
     map: GridMap,
     frameTime: number
   ) => {
-    if (controls.left) this.rotate(frameTime, 1);
-    else if (controls.right) this.rotate(frameTime, -1);
+    // The arrows turn at 0.8π rad/s.
+    if (controls.left) this.rotate(0.8 * Math.PI * frameTime);
+    else if (controls.right) this.rotate(-0.8 * Math.PI * frameTime);
 
     if (controls.forward) this.walk(3 * frameTime, map);
     else if (controls.backward) this.walk(-3 * frameTime, map);

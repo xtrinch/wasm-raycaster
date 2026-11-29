@@ -42,7 +42,7 @@ src/tests/texture_type.rs    the JS TextureType matches the engine's
 
 crates/raycast-engine/       the engine crate: no wasm-bindgen, builds on stable Rust
   src/lib.rs                 render entry point and all render passes, movement
-                             (walk, move_vertical) and collision helpers
+                             (walk, move_vertical, rotate_view) and collision helpers
   src/world.rs               World: placements -> packed grid, sprite/model registries
   src/world_helpers.rs       placement types, 0.1 snapping, cell packing, bake_model
   src/helpers.rs             shared data types (Position, Sprite, SpritePart,
@@ -368,7 +368,7 @@ and applies the position Rust returns.
 
 | Input | TypeScript (`player.ts`) | Rust |
 |---|---|---|
-| Arrows left and right | `rotate_view(frameTime, ±1, ...)` | rotates `dir` and `plane` at 0.8π rad/s |
+| Arrows left and right | `rotate(±0.8π * frameTime)`: 0.8π rad/s, positive turns left | `rotate_view` rotates `dir` and `plane` by that angle |
 | Arrows up and down | `walk(±3 * frameTime)` | `walk` → `walk_step` |
 | A / S | pitch ±400 px/s, in TypeScript only | — |
 | D / F | jump up or down at 2/3 unit/s, unless hovering | `move_vertical` |
@@ -504,6 +504,7 @@ Run `cargo test` for these; it covers both crates. Test bodies live in
 |---|---|
 | `tests/world.rs` | the level fixture packs the same grid and sprites as the TypeScript builder; rejected segments change nothing; window slot reordering; remove and move for segments, sprites and models; model baking (axes, scale, footprint, top); solid models collide |
 | `tests/collision.rs` | wall slots → boxes; doors pass but support roof walking; player radius; sliding; passing over tops; no tunnelling through solids; walking out of a solid; multi-cell solids returned once; standing on solid tops |
+| `tests/rotate_view.rs` | turning left for 0.625 s is a quarter turn; turning right undoes turning left |
 | `tests/mesh.rs` | mesh depth matches sprite projection; floors hide meshes; walls, glass and meshes composite by depth; nearer triangle wins regardless of order; near-plane clipping; footprint cell registration; only models in cells the rays reach are found (through the real `draw_walls_raycast`) |
 | `tests/snapshots.rs` | the full `render`, natively, with procedural textures, compared with reference PNGs in `tests/snapshots/`: walls with a door and a window; a sprite behind glass; a mesh; a roof seen from above while pitched down. Each scene renders twice to catch nondeterminism from the threads. `UPDATE_SNAPSHOTS=1 cargo test snapshot` regenerates the references; a mismatch writes `<name>.actual.png` next to the reference |
 | `src/tests/texture_type.rs` (game) | the JS `TextureType` and the engine's have the same variants and values |

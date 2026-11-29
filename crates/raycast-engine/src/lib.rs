@@ -1354,6 +1354,10 @@ mod collision_tests;
 #[path = "tests/snapshots.rs"]
 mod snapshot_tests;
 
+#[cfg(test)]
+#[path = "tests/rotate_view.rs"]
+mod rotate_view_tests;
+
 #[inline(never)]
 pub fn draw_background_image_prescaled(
     position: &Position,
@@ -1408,6 +1412,24 @@ pub fn draw_background_image_prescaled(
                 }
             }
         });
+}
+
+// Turn the view by angle radians, left when positive; return the rotated direction and
+// camera plane as dir x, dir y, plane x, plane y.
+pub fn rotate_view(
+    angle: f32,
+    dir_x: f32,
+    dir_y: f32,
+    plane_x: f32,
+    plane_y: f32,
+) -> (f32, f32, f32, f32) {
+    let (sin_a, cos_a) = angle.sin_cos();
+    (
+        dir_x * cos_a - dir_y * sin_a,
+        dir_x * sin_a + dir_y * cos_a,
+        plane_x * cos_a - plane_y * sin_a,
+        plane_x * sin_a + plane_y * cos_a,
+    )
 }
 
 // Apply vertical movement and collisions; return the feet height and whether they landed.
