@@ -379,6 +379,13 @@ pub fn raycast_column(
             if !open[story] {
                 continue;
             }
+            // While every cell so far has a slab over the eye's story, the stories above it
+            // are out of sight; likewise below.
+            if eye_story.is_some_and(|eye| {
+                !hit && ((story > eye && covered_above) || (story < eye && covered_below))
+            }) {
+                continue;
+            }
             let value: u64 = story_value(map_x, map_y, story as i32);
             // Outside the eye's story, walls show over or under nearer ones, so keep going.
             let see_past_walls = eye_story != Some(story);

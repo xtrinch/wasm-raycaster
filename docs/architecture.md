@@ -261,7 +261,9 @@ steps, set in `Camera`. It is a step count, not a distance.
   - when the eye's story is done and every cell so far had a slab over it (or under it), all
     the stories above (or below) are done too.
 
-  Each cell takes the eye's story first, then outwards from it. The ray stops when every story
+  While every cell so far has a slab over the eye's story, the stories above it are out of
+  sight and skipped; likewise below. Each cell takes the eye's story first, then outwards
+  from it. The ray stops when every story
   is done, or after `range` steps. Above the top story there is no eye's story, so no story is
   done and every hit is emitted. With one story this is the single-story behaviour: a ray stops
   at its first wall or door, unless the eye is above the wall tops.
