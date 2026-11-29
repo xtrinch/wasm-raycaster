@@ -263,65 +263,59 @@ Lighting is linear fog by distance (`light_range`, `map_light`).
 does a grid DDA from the player's own cell, for at most `range` cell steps. `range` is 40
 steps, set in `Camera`. It is a step count, not a distance.
 
-- **Stories.** The ray reads every story's layer at each cell. A story is done at the first
-  wall or door that hides the rest of it:
-  - in the eye's story (`Position::eye_story`; the eye, `Position::eye`, is at
-    `z + EYE_HEIGHT`), any wall or door;
-  - in a story above or below it, one no nearer than where the next story towards the eye
-    was done, since that story's wall then covers the gap above or below this one;
-  - when the eye's story is done and every cell so far had a slab over it (or under it), all
-    the stories above (or below) are done too.
-
-  While every cell so far has a slab over the eye's story, the stories above it are out of
-  sight and skipped; likewise below. Each cell takes the eye's story first, then outwards
-  from it. The ray stops when every story
-  is done, or after `range` steps. Above the top story there is no eye's story, so no story is
-  done and every hit is emitted. With one story this is the single-story behaviour: a ray stops
-  at its first wall or door, unless the eye is above the wall tops.
+- **Stories.** Each ray starts at the player's position and goes outwards across the floor
+  plan in its column's direction, cell by cell, nearest first. At each cell it reads that
+  cell in every story's layer.
+- **Filled rows.** Each ray keeps a bitset of its screen column's pixel rows that something
+  solid already fills (`FilledRows`, one bit per row, row 0 at the top). Because cells are
+  visited nearest first, a filled row is always filled by something nearer than anything the
+  ray meets afterwards.
+  - In each cell the hits (walls, doors, windows, wall bands and slab edges) are sorted by
+    distance. Before each one, the slabs over the cell fill the rows they cover up to it: a
+    slab's top seen from above, its underside from below. After the last, they fill the rest
+    of the cell.
+  - A hit is projected to its rows with `translate_coordinate_to_camera`, exactly as the
+    sprite pass draws it. If every one of those rows is already filled, it is hidden and
+    skipped. Otherwise it is emitted, and if it is solid (a wall, door, band or edge, not
+    glass) its rows are filled.
+  - Where a slab begins at a cell edge, its row at that edge is left open, since the floor
+    pass samples pixel centres half a column over.
+- **When the ray stops.** Anything farther than the current point lands between the rows of
+  the world's tallest point (`World::tallest`: the top story's roof, or a taller sprite or
+  model) and of the ground there, or nearer the horizon. Once all of those rows are filled,
+  nothing farther can show and the ray stops; otherwise it stops after `range` steps. With
+  one story, indoors, this stops the ray at its first wall, where the wall and the ceiling
+  in front of it fill the column.
 - **Slab edges.** Where the ray enters a cell with a slab the previous cell lacked, it meets
   the slab's edge: a face `SLAB_THICKNESS` tall at the top of the story below the plane,
   emitted as a hit with the roof texture. Leaving a slab shows only the edge's back, which the
-  slab itself hides, so nothing is emitted. An edge counts as part of the story below its
-  plane, and is not emitted once that story is done or out of sight, nor when a wall or door
-  of that story in the same cell is as near or nearer, since that wall brings its own band.
-  Edges never finish a story.
+  slab itself hides, so nothing is emitted. Like any hit, an edge is skipped when its rows are
+  already filled, for example by the band of a wall flush with it.
 - **Slab bands over walls.** Where a slab touches a wall (over its own cell, or over any
   cell it borders, across its thickness or at its ends) and the wall is seen from open air
   (the cell just in front of the hit has no slab), the slab's edge shows above it as a band:
   a second hit at the same point, `SLAB_THICKNESS` tall, with the roof texture. From under
   the slab the ceiling meets the wall instead. A wall no slab touches gets no band.
-- **Eye above its story's walls.** With the eye in the top slab thickness of a story, over
-  its walls' tops, that story's walls no longer hide the rest of it.
 - **Cells with segments.** Each slot is intersected as a thin box: its front face, and if
   that misses, the side face across its thickness. The intersection uses `geo` lines and
   `LineInterval::relate`. Doors and windows stretch their texture coordinate over their own
   length.
 - **Hits** go into the column's `segment_hits` as one-pixel-wide `Sprite`s, each carrying its
   texture type (wall, door or window), the hit `fract`, the Euclidean distance, its story's
-  floor height as `z` and its height, 0.9 of a story. A hit is pushed when it is nearer than the nearest wall or door found
-  so far in its cell, and always outside the eye's story. Windows never become the nearest wall, so every
-  window hit is pushed. Slots are tested in slot order, so a farther slot tested first is
-  pushed too; the painter's sort draws the nearer one over it.
-- **What finishes a story:** a wall or door hit. When a cell holds several slots, the nearest
-  hit counts. A window hit never does (`stop_at_window` is false), so whatever is behind glass
-  is also found and drawn.
+  floor height as `z` and its height, 0.9 of a story. A hit is pushed unless its rows are all
+  filled, as above; hits under a pixel row tall, or behind the eye, are dropped.
+- **Glass.** A window hit never fills rows (`stop_at_window` is false), so whatever is behind
+  glass is also found and drawn.
 - **Sprite and model cells.** On every 5th column (`column % 5 == 0`), each cell the ray
-  enters is checked with `World::occupied`. Occupied cells go into `occupied_cells` with the
-  `BlockedHeights` taken when the ray enters the cell: the range of heights (z, in world
-  units) at which the walls and slabs this ray has already passed, all nearer than the cell,
-  block its view of the cell and everything farther. Once the eye's story is done, those are
-  the heights of the run
-  of done stories around it (or everything above or below, if slabs finished them).
+  enters is checked with `World::occupied`. For an occupied cell, each sprite (`z` to
+  `z + height`) and model (`World::model_heights`) is found unless every row it could land on
+  anywhere in the cell, between its rows at the cell's near and far edges, was already filled
+  when the ray entered the cell. Found ones go into the column's `FoundObject` list.
 - **After all columns:**
-  - The cells are deduplicated in a `HashMap`, keeping the heights blocked for every ray that
-    reached the cell (the intersection of their ranges).
-  - Sprites and models are collected from those cells, except those entirely within the
-    blocked heights (a sprite spans `z` to `z + height`, a model `World::model_heights`).
-    Sprites get their Euclidean distances.
-  - Model ids are sorted and deduplicated.
-  - `column_depth[column]` is the perpendicular distance of the farthest wall that finished a
-    story when every story is done; ∞ when some story is still in view past the eye's story's
-    wall, or above the top story; otherwise the distance where the ray ran out of range.
+  - Found sprites are collected once each (a `HashSet` of cell and index) and get their
+    Euclidean distances. Model ids are sorted and deduplicated.
+  - `column_depth[column]` is the perpendicular depth where the ray stopped, past which
+    nothing in the column shows; ∞ when it ran out of range first.
   - Every segment hit is appended to the sprite list.
 
 ### 5.4 Models
@@ -380,8 +374,8 @@ the depth test.
 
 | What | Where it is skipped | How |
 |---|---|---|
-| Walls behind other walls | `raycast_column` | Each story stops at the first wall or door that hides the rest of it; slabs between the eye and its story's wall hide the stories above or below (section 5.3) |
-| Sprites behind walls, behind the camera or outside the horizontal FOV | `draw_walls_raycast` | Only sprites in cells that a (sampled) ray entered are collected, and not those within heights the walls in front hide |
+| Walls behind other walls | `raycast_column` | A stripe whose screen rows nearer walls, slabs, bands and edges already fill is skipped; the ray stops once nothing farther could land on an open row (section 5.3) |
+| Sprites behind walls, behind the camera or outside the horizontal FOV | `draw_walls_raycast` | Only sprites in cells that a (sampled) ray entered are collected, and not those whose rows the walls and slabs in front already fill |
 | **Models** behind walls, behind the camera or outside the horizontal FOV | `draw_walls_raycast` → `render` | Same per-cell mechanism; only collected model ids reach `draw_meshes`, which never sees other models' triangles |
 | Model triangles behind the eye or entirely left or right of the view | `draw_meshes` setup | Half-space tests on the camera-space corners |
 | Back-facing model triangles | `faces_away_from` | Outward side decided by vertex normals |
@@ -407,10 +401,12 @@ Cases the per-cell mechanism can get wrong:
 
 - Cells are sampled on every 5th column only. A small or distant sprite or model whose cells
   are crossed only by the columns in between is missed for that frame.
-- A ray stops at a wall or door. A model whose own cell is reached only through a wall is not
-  found, even if part of it pokes out. Windows do not stop rays.
-- Whether a slab covers a cell, for hiding the stories above or below, is decided per cell
-  along the column's ray, at the column's left edge; the floor pass samples pixel centres.
+- A ray stops once walls and slabs fill every row anything farther could land on. Indoors
+  that is at the first wall; outdoors, a model whose cell lies past a wall is still found
+  when part of it rises above the wall. Windows never fill rows.
+- Whether a slab covers a cell is decided along the column's ray, at the column's left edge,
+  while the floor pass samples pixel centres; a slab leaves its row open where it begins at
+  a cell edge, so at worst a ray looks one row further than needed.
 - Rays run at most 40 cell steps.
 
 ## 7. Depth and compositing
@@ -420,7 +416,7 @@ There are two depth structures:
 | Buffer | Size | Written by | Read by |
 |---|---|---|---|
 | `depth` (`depthRef`) | per pixel | floor pass (reset to ∞, then surface depth), mesh pass | mesh pass, sprite pass |
-| `column_depth` (`columnDepthRef`) | per column | wall raycast (∞ while some story shows past the walls) | sprite edge trimming only |
+| `column_depth` (`columnDepthRef`) | per column | wall raycast (the depth where the ray stopped; ∞ if it ran out of range) | sprite edge trimming only |
 
 Both buffers hold perpendicular depth on the same scale:
 `scale = |plane_x·dir_y − dir_x·plane_y| / plane_length`. That scale is what lets a wall
@@ -541,7 +537,7 @@ What each pass scales with, from reading the code:
 |---|---|---|
 | Sky | pixels | Full-screen copy, mostly overwritten |
 | Floors, ceilings, roofs | pixels × planes on that side of the eye, until a row is fully drawn | One or two grid reads per undrawn pixel; footprint test on wall cells; texture fetch |
-| Wall raycast | columns × DDA steps × stories × slots | `geo` segment intersection per slot; `occupied()` SipHash lookups on 1/5 of columns; rays reach farther while some story stays in view |
+| Wall raycast | columns × DDA steps × (stories × slots + slab planes) | `geo` segment intersection per slot; a projection and a few 64-bit words of the row bitset per hit and per slab; `occupied()` SipHash lookups on 1/5 of columns; rays continue while some reachable row is open |
 | Mesh setup | triangles of visible models | about 54k triangles when both characters are visible; zero when they are not |
 | Mesh sort and bands | surviving triangles | `par_sort`, then a serial band assignment |
 | Mesh fill | covered pixels | Cheap for distant models |
@@ -571,8 +567,9 @@ Per-frame bookkeeping is negligible next to the per-pixel passes:
   [section 6](#6-visibility-what-is-already-culled)).
 - **Sprites are flat cards.** A sprite has one depth for its whole height, so it
   intersects models and roofs as a card at its centre's distance.
-- **Approximate column depth.** `column_depth` uses the DDA cell-boundary distance, not the exact
-  slot intersection, so sprite edge trimming is approximate near thin walls.
+- **Approximate column depth.** Where the ray stops at a cell's far edge rather than at a
+  hit, `column_depth` is that edge's depth, so sprite edge trimming is slightly conservative
+  there.
 - **No resize handling** (see [section 3](#3-startup-and-the-frame-loop)).
 - **Synchronous parsing.** Model OBJ text is bundled with `?raw` and parsed synchronously at
   startup.
