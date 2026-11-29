@@ -111,11 +111,12 @@ fn an_upper_story_wall_blocks_only_on_that_story() {
 fn flying_through_a_gap_reaches_the_upper_floor() {
     let world = build(6, 2, &two_stories(true));
     let mut player = player_at(3.5, 3.5, 0.0);
-    // Up through the gap; the upper story's ceiling caps the feet half a unit below it.
+    // Up through the gap; the upper story's ceiling, the underside of the slab at height 2,
+    // caps the eyes just under 1.9.
     player.fly(1.2, 0.1, &world);
     assert!((player.z() - 1.2).abs() < 1e-6, "z = {}", player.z());
     player.fly(1.0, 0.1, &world);
-    assert!((player.z() - 1.49).abs() < 1e-6, "z = {}", player.z());
+    assert!((player.z() - 1.39).abs() < 1e-6, "z = {}", player.z());
     // Across onto the upper floor, then down until landing on it.
     player.walk(1.0, &world);
     assert_eq!(player.y(), 2.5);
@@ -132,12 +133,62 @@ fn a_ceiling_without_a_gap_caps_flight() {
     let world = build(6, 2, &two_stories(true));
     let mut player = player_at(1.5, 1.5, 0.0);
     player.fly(1.0, 0.1, &world);
-    assert!((player.z() - 0.49).abs() < 1e-6, "z = {}", player.z());
+    // The slab's underside is at 0.9, one slab thickness under the upper floor.
+    assert!((player.z() - 0.39).abs() < 1e-6, "z = {}", player.z());
+}
+
+#[test]
+fn a_slab_blocks_walking_into_its_thickness() {
+    let world = build(6, 2, &two_stories(true));
+    // Hovering in the gap with the body across the slab, the player cannot leave the gap.
+    let mut player = player_at(3.5, 3.5, 0.6);
+    for _ in 0..20 {
+        player.walk(0.05, &world);
+    }
+    assert!(player.y() > 3.0, "walked into the slab: y = {}", player.y());
+    // Above the upper floor, or under the ceiling, the slab is no obstacle.
+    for z in [1.0, 0.39] {
+        let mut player = player_at(3.5, 3.5, z);
+        for _ in 0..20 {
+            player.walk(0.05, &world);
+        }
+        assert!(player.y() < 2.6, "stopped at z = {z}: y = {}", player.y());
+    }
+}
+
+#[test]
+fn a_gap_shows_the_edge_of_the_slab_beyond_it() {
+    // From under the gap, looking north out of it: the slab at height 1 starts at y = 3.
+    let world = build(6, 2, &two_stories(true));
+    let width = 41;
+    let position = player_at(3.5, 3.9, 0.0).position();
+    let (_, _, _, hits) = raycast_column(
+        width / 2,
+        &position,
+        world.grid(),
+        world.size(),
+        world.stories(),
+        width,
+        40,
+        64,
+        Some(&world),
+        false,
+        false,
+        Some(0),
+    );
+    let edges: Vec<&Sprite> = hits
+        .iter()
+        .filter(|hit| hit.r#type == TextureType::ROOF as i32)
+        .collect();
+    assert_eq!(edges.len(), 1, "hits: {:?}", hit_ys(&hits));
+    let edge = edges[0];
+    assert!((edge.y - 3.0).abs() < 1e-5, "edge at y = {}", edge.y);
+    assert!((edge.z - (1.0 - SLAB_THICKNESS)).abs() < 1e-6 && edge.height == 10);
 }
 
 // The middle column's ray from (3.5, 4.5) looking north, with feet at z: past a ground story
 // wall at y = 1 to 1.1 and an upper story wall at y = 0 to 0.1.
-fn middle_ray(world: &World, z: f32) -> (f32, SmallVec<[Sprite; 2]>) {
+fn middle_ray(world: &World, z: f32) -> (f32, SmallVec<[Sprite; 4]>) {
     let width = 41;
     let position = player_at(3.5, 4.5, z).position();
     let eye_story = Some((z + 0.5).floor() as usize).filter(|&story| story < world.stories());

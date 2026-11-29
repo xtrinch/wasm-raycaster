@@ -41,12 +41,12 @@ export function buildLevel(): WasmWorld {
     area({ x: 8, y: 5, w: 4, h: 2, road: true }),
     area({ x: 3, y: 9, w: 1, h: 1, road: true }),
     // The gap in the ceiling just ahead of the player start, up into the upper story.
-    area({ x: 4, y: 3, w: 2, h: 1, floor: true }),
+    area({ x: 3, y: 3, w: 2, h: 1, floor: true }),
 
     // Upper story over the west part of the building: x 2-8, y 2-7, with the same gap in
     // its floor. Its east door opens onto the ground story's roof.
     area({ x: 2, y: 2, w: 6, h: 5, floor: true, ceiling: true, story: 1 }),
-    area({ x: 4, y: 3, w: 2, h: 1, ceiling: true, story: 1 }),
+    area({ x: 3, y: 3, w: 2, h: 1, ceiling: true, story: 1 }),
     wall({ x: 2, y: 2, direction: "north", length: 2, story: 1 }),
     window({ x: 4, y: 2, direction: "north", length: 1, story: 1 }),
     wall({ x: 5, y: 2, direction: "north", length: 3, story: 1 }),

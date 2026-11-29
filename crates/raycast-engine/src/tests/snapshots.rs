@@ -484,13 +484,13 @@ fn gap_world() -> World {
     world
 }
 
-// Hovering in the gap with the eyes just under the slab, looking up into the upper story.
+// Hovering in the gap with the eyes under the slab, looking up into the upper story.
 #[test]
 fn snapshot_upper_story_through_gap() {
     assert_snapshot(
         "upper_story_through_gap",
         &gap_world(),
-        &camera(5.0, 4.6, 0.4, 30),
+        &camera(5.0, 4.6, 0.3, 30),
     );
 }
 

@@ -36,6 +36,12 @@ const Map = () => {
           {TIMED_PASS_NAMES[pass]} {time.toFixed(2)} ms
         </div>
       ))}
+      {/* A green dot while the jetpack is on; the row keeps its space so the map does not move. */}
+      <div className="h-[12px] flex items-center">
+        {playerPosition.jetpack_active && (
+          <div className="w-[8px] h-[8px] rounded-full bg-green-500" title="jetpack on" />
+        )}
+      </div>
       <MapPerson playerPosition={{ ...playerPosition }} size={size} />
       <MapDetail map={map} size={size} />
     </div>

@@ -15,6 +15,7 @@ export interface Position {
   plane_x: number; // x component of camera plane
   plane_y: number; // y component of camera plane
   pitch: number;
+  jetpack_active: boolean; // hovering after G/H until landing
 }
 
 export class Player {
@@ -54,6 +55,7 @@ export class Player {
       plane_x: p.plane_x,
       plane_y: p.plane_y,
       pitch: p.pitch,
+      jetpack_active: p.jetpack_active,
     };
   };
 

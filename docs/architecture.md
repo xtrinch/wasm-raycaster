@@ -80,9 +80,12 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
 - **World units.** One grid cell is 1 by 1. Ground is z = 0. Player `x`, `y` and `z` (feet)
   and all movement distances use world units.
 - **Stories.** A world has a fixed number of stories, set when it is built
-  (`new WasmWorld(size, stories)`). Story k runs from z = k to k + 1, so walls are 1 tall and
-  the slab between story k − 1 and story k is the plane z = k. Plane 0 is the ground. Players
-  move between stories only by flying through gaps in those slabs; there are no stairs yet.
+  (`new WasmWorld(size, stories)`). Story k runs from z = k to k + 1, so walls are 1 tall.
+  Plane k is the boundary between story k − 1 and story k; plane 0 is the ground. Every roof
+  and ceiling is a slab one thin wall thick (`SLAB_THICKNESS`, 0.1) that fills the top of the
+  story below its plane: its top, the floor or roof, is at z = k and its underside, the
+  ceiling, at k − 0.1. Players move between stories only by flying through gaps in those
+  slabs; there are no stairs yet.
 - **Eye height** is `z + 0.5`. `move_vertical` and the renderers all assume this.
 - **Cells** are `(floor(x), floor(y))`, typed `Cell = (i32, i32)`. Cells can be negative or
   lie outside the grid. Grid reads outside the grid return 0, which means empty with no floor.
@@ -103,7 +106,9 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
   `player.ts` brings it back to 0 at 100 px/s through `Player::level_pitch`.
 - **Depth** in every buffer is perpendicular distance along the view direction, not
   Euclidean distance. See [section 7](#7-depth-and-compositing).
-- **No wall height in the grid.** Every wall fills its story's full height.
+- **No wall height in the grid.** A wall, door or window reaches from its story's floor to
+  the underside of the slab over its cell (0.9 tall), or the full story where no slab covers
+  the cell. Its texture spans that height, so frames are never cut off by a ceiling.
 
 ## 3. Startup and the frame loop
 
@@ -185,7 +190,7 @@ because any cell with segments also has its count bits set.
 See [section 6](#6-visibility-what-is-already-culled).
 
 The level's upper story covers the west part of the building, x 2–8 and y 2–7. The gap in the
-ground story's ceiling just ahead of the spawn point, cells (4, 3) and (5, 3), leads up into
+ground story's ceiling just ahead of the spawn point, cells (3, 3) and (4, 3), leads up into
 it, and its east door opens onto the ground story's roof.
 
 ## 5. Rendering pipeline
@@ -223,8 +228,9 @@ view angle and shifted by pitch. Every pixel is written. Later passes overwrite 
 
 - It considers the planes z = 0 to z = N for N stories, nearest first: below the horizon
   only the planes under the eye show, going down; above it only the planes over the eye,
-  going up. A plane is a floor when the eye is above it and a ceiling when the eye is below
-  it. The ground has no underside.
+  going up. A plane is a floor when the eye is above it, drawn at its height, and a ceiling
+  when the eye is below its underside, drawn one slab thickness lower. With the eye between
+  the two, only the slab's edges show. The ground has no underside.
 - Every pixel on a row has the same forward distance to a given plane, so it walks the plane
   in fixed-point steps and reads the grid cell for every pixel.
 - A pixel is drawn only if the plane is nearer than what that pixel's `depth` already holds.
@@ -236,11 +242,11 @@ Texture selection for plane k reads the cell in story k (above the plane) and in
 
 - **Seen from above**: road where story k's road bit is set, floor where its floor bit is
   set. Otherwise on the ground, floor inside a wall footprint; on a higher plane, the roof
-  texture where story k − 1's ceiling bit is set, or inside a wall footprint of either story.
-  Wall tops reuse the same footprint as wall bottoms (`wall_slots`, `inside_wall_footprint`).
+  texture where story k − 1's ceiling bit is set, or inside one of its wall footprints (a
+  wall top). Wall tops reuse the same footprint as wall bottoms (`wall_slots`,
+  `inside_wall_footprint`).
 - **Seen from below**: the ceiling texture where story k − 1's ceiling bit is set. Where only
-  story k has a floor or road, or inside one of its wall footprints, the slab is bare
-  concrete, the roof texture.
+  story k has a floor or road, the slab is bare concrete, the roof texture.
 - **Anything else** stays transparent, so the sky or a lower story shows through.
 - `slab_at` decides whether the slab covers a whole cell. Movement and the wall raycast use
   the same rule.
@@ -267,13 +273,20 @@ steps, set in `Camera`. It is a step count, not a distance.
   is done, or after `range` steps. Above the top story there is no eye's story, so no story is
   done and every hit is emitted. With one story this is the single-story behaviour: a ray stops
   at its first wall or door, unless the eye is above the wall tops.
+- **Slab edges.** Where the ray enters a cell with a slab the previous cell lacked, it meets
+  the slab's edge: a face `SLAB_THICKNESS` tall at the top of the story below the plane,
+  emitted as a hit with the roof texture. Leaving a slab shows only the edge's back, which the
+  slab itself hides, so nothing is emitted. An edge counts as part of the story below its
+  plane, and is not emitted once that story is done or out of sight. Edges never finish a
+  story. On a building's outside the walls under a slab stop at its underside, so each slab
+  shows as a concrete band above them.
 - **Cells with segments.** Each slot is intersected as a thin box: its front face, and if
   that misses, the side face across its thickness. The intersection uses `geo` lines and
   `LineInterval::relate`. Doors and windows stretch their texture coordinate over their own
   length.
 - **Hits** go into the column's `segment_hits` as one-pixel-wide `Sprite`s, each carrying its
-  texture type (wall, door or window), the hit `fract`, the Euclidean distance and its story's
-  floor height as `z`. A hit is pushed when it is nearer than the nearest wall or door found
+  texture type (wall, door or window), the hit `fract`, the Euclidean distance, its story's
+  floor height as `z` and its height: 0.9 under a slab, else 1. A hit is pushed when it is nearer than the nearest wall or door found
   so far in its cell, and always outside the eye's story. Windows never become the nearest wall, so every
   window hit is pushed. Slots are tested in slot order, so a farther slot tested first is
   pushed too; the painter's sort draws the nearer one over it.
@@ -321,7 +334,10 @@ the file format and this trade-off.
 1. Sort all sprites far to near by Euclidean `distance`. Wall hits are included, which makes
    this a painter's algorithm.
 2. Project each one with `translate_coordinate_to_camera`, standing on its own `z`. That
-   returns a perpendicular depth, a screen x, a top y and a height.
+   returns a perpendicular depth, a screen x, a top y and a height. The top and bottom rows
+   are each rounded once from their exact heights, so faces that meet at one height, like a
+   wall and the slab edge above it, share a row edge with no gap. Slab edges (the roof
+   texture) are drawn like wall hits.
 3. Build `SpritePart`s:
    - **A wall, door or window hit** becomes a 1-pixel-wide part at its column. It is dropped
      if every pixel it covers is already behind `depth`.
@@ -422,6 +438,8 @@ the HUD and minimap.
   `PLAYER_RADIUS` (0.2):
   - wall and window slots decoded from every story's layer, from the story's floor to its
     ceiling. Doors are excluded, so they are always passable;
+  - every slab, over its whole cell and one slab thickness tall, so a player hovering in a
+    gap cannot walk into a slab's thickness;
   - solid model boxes from `CollisionCells`, from the model's `z` to its top.
 - `step_enters_box` tests the whole step segment against each widened box, so long steps
   cannot tunnel.
@@ -432,15 +450,16 @@ the HUD and minimap.
 
 **`move_vertical`:**
 
-- **Solid planes** (`plane_solid_at`): plane k is solid at the feet where `slab_at` covers
-  the cell, or inside a wall footprint in story k − 1 (its top) or story k (its bottom). The
-  floor pass draws the same coverage.
-- **Support** under the feet: the highest solid plane at or below them, or the ground, or a
-  higher solid-model top at or below the feet.
+- **Solid planes** (`plane_cover_at`): plane k is solid at the feet where `slab_at` covers
+  the cell, with its top at k and its underside at k − `SLAB_THICKNESS`; otherwise inside a
+  wall footprint in story k − 1 (its top) or story k (its bottom), with both at k. The floor
+  pass draws the same coverage.
+- **Support** under the feet: the top of the highest solid plane at or below them, or the
+  ground, or a higher solid-model top at or below the feet.
 - **Jump limit**: D jumping is capped at support + 0.5.
-- **Ceiling**: the lowest solid plane above the feet, at height k, caps them at k − 0.51, so
-  under the ground story's ceiling at 0.49. Where the slab has a gap, the next solid plane
-  caps them instead, so flying (G) goes up through the gap into the story above.
+- **Ceiling**: the underside of the lowest solid plane above the feet caps them 0.51 below
+  it, so under the ground story's ceiling at 0.39. Where the slab has a gap, the next solid
+  plane caps them instead, so flying (G) goes up through the gap into the story above.
 - **Landing**: moving down onto the support reports `landed`, and `Player::move_vertical`
   switches hovering off.
 - **Gravity** is 1/6 unit/s and does not apply while hovering.
@@ -526,8 +545,8 @@ Per-frame bookkeeping is negligible next to the per-pixel passes:
 - **Weapon overlay.** `drawWeapon` draws on the 2D canvas inside `camera.render`. Then
   `drawCanvas` calls `putImageData`, which replaces every canvas pixel. In this order, the
   weapon is overwritten every frame; headless Edge screenshots show no weapon.
-- **Fixed wall height.** All walls are one story, 1 unit, tall. Doors are wall-like slots
-  that render with the door texture and never collide. They do not open.
+- **Fixed wall height.** Walls are one story tall, less the slab over them. Doors are
+  wall-like slots that render with the door texture and never collide. They do not open.
 - **Stories by flight only.** There are no stairs; the player flies (G/H) through gaps in the
   slabs between stories.
 - **Window texture stretch.** A window's thickness is usually 0. Its texture is stretched
@@ -556,7 +575,7 @@ Run `cargo test` for these; it covers both crates. Test bodies live in
 | `tests/collision.rs` | wall slots → boxes; doors pass but support roof walking; player radius; sliding; passing over tops; no tunnelling through solids; walking out of a solid; multi-cell solids returned once; standing on solid tops |
 | `tests/rotate_view.rs` | a positive quarter turn rotates the view from -y to +x; turning right undoes turning left |
 | `tests/player.rs` | a new player is level and not hovering; walking stops at a wall; rotating turns the direction and plane together; flying hovers until landing; gravity applies when not hovering; pitch limit; levelling in whole pixels |
-| `tests/stories.rs` | placements go into their story's layer; stories past the top are rejected; upper walls block only on their story; flying through a gap and landing on the upper floor; a ceiling without a gap caps flight; rays past a ground wall: a ceiling hides the upper story, a gap shows it, and an upper wall in front ends the ray; past a ground wall only models reaching out of the ground story are found |
+| `tests/stories.rs` | placements go into their story's layer; stories past the top are rejected; upper walls block only on their story; flying through a gap and landing on the upper floor; a ceiling without a gap caps flight at its underside; a slab blocks walking into its thickness; a gap shows the slab edge beyond it; rays past a ground wall: a ceiling hides the upper story, a gap shows it, and an upper wall in front ends the ray; past a ground wall only models reaching out of the ground story are found |
 | `tests/mesh.rs` | mesh depth matches sprite projection; floors hide meshes; walls, glass and meshes composite by depth; nearer triangle wins regardless of order; near-plane clipping; footprint cell registration; only models in cells the rays reach are found (through the real `draw_walls_raycast`) |
 | `tests/snapshots.rs` | the full `render`, natively, with procedural textures, compared with reference PNGs in `tests/snapshots/`: walls with a door and a window; a sprite behind glass; a mesh; a roof seen from above while pitched down; a two-story house from the road; the upper story seen from inside a gap in its floor; the ground story seen down through that gap. Each scene renders twice to catch nondeterminism from the threads. `UPDATE_SNAPSHOTS=1 cargo test snapshot` regenerates the references; a mismatch writes `<name>.actual.png` next to the reference |
 | `src/tests/texture_type.rs` (game) | the JS `TextureType` and the engine's have the same variants and values |
