@@ -8,10 +8,14 @@ import MapPerson from "./mapPerson";
 const Map = () => {
   const gameContext = useContext(GameContext);
 
-  // A fresh copy each render, so runtime edits to the world show on the minimap.
-  const map = gameContext.gameLoop?.map?.world.grid();
+  const world = gameContext.gameLoop?.map?.world;
   const size = gameContext.gameLoop?.map?.size;
   const playerPosition = gameContext.gameLoop?.player?.position;
+  // The story the player's feet are in; story k runs from height k to k + 1.
+  const story =
+    world && playerPosition ? Math.min(Math.max(Math.floor(playerPosition.z), 0), world.stories - 1) : 0;
+  // A fresh copy each render, so runtime edits to the world show on the minimap.
+  const map = world?.grid(story);
   const fps = gameContext.gameLoop?.fps;
   const minFps = gameContext.gameLoop?.getMinFPS();
   const passTimes = gameContext.gameLoop?.passTimes ?? [];
@@ -26,6 +30,7 @@ const Map = () => {
     >
       <div className="text-white">{fps} FPS</div>
       <div className="text-white">{minFps} min FPS</div>
+      <div className="text-white">story {story}</div>
       {passTimes.map((time, pass) => (
         <div key={TIMED_PASS_NAMES[pass]} className="text-white whitespace-nowrap">
           {TIMED_PASS_NAMES[pass]} {time.toFixed(2)} ms

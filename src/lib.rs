@@ -1,6 +1,6 @@
 // The wasm-bindgen API the TypeScript game calls. It turns JavaScript values and raw buffer
 // pointers into engine types and slices, and engine results back into JavaScript values.
-use engine::{Background, Mesh, Placement, Player, TextureMap, TextureMetaMap, World};
+use engine::{story_layer, Background, Mesh, Placement, Player, TextureMap, TextureMetaMap, World};
 use js_sys::Float32Array;
 use raycast_engine as engine;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -248,9 +248,10 @@ pub struct WasmWorld(World);
 
 #[wasm_bindgen]
 impl WasmWorld {
+    /// A size by size grid with the given number of stories, each one world unit tall.
     #[wasm_bindgen(constructor)]
-    pub fn new(size: usize) -> Self {
-        Self(World::new(size))
+    pub fn new(size: usize, stories: usize) -> Self {
+        Self(World::new(size, stories))
     }
 
     /// An area, segment, sprite or model placement as built by levelBuilder.ts. Returns its
@@ -296,9 +297,15 @@ impl WasmWorld {
         self.0.size()
     }
 
-    /// A copy of the packed grid, row-major; see gridMap.ts for the bit layout.
-    pub fn grid(&self) -> js_sys::BigUint64Array {
-        js_sys::BigUint64Array::from(self.0.grid())
+    #[wasm_bindgen(getter)]
+    pub fn stories(&self) -> usize {
+        self.0.stories()
+    }
+
+    /// A copy of one story's packed grid, row-major; see gridMap.ts for the bit layout.
+    pub fn grid(&self, story: usize) -> js_sys::BigUint64Array {
+        let layer = story_layer(self.0.grid(), self.0.size(), story as i32);
+        js_sys::BigUint64Array::from(layer)
     }
 }
 

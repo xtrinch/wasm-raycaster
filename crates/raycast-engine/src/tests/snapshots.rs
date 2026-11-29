@@ -164,6 +164,7 @@ fn area(x: i32, y: i32, w: i32, h: i32, floor: bool, ceiling: bool, road: bool) 
         floor,
         ceiling,
         road,
+        story: 0,
     })
 }
 
@@ -180,11 +181,12 @@ fn segment(kind: SegmentKind, x: f64, y: f64, length: f64) -> Placement {
         } else {
             0.1
         },
+        story: 0,
     })
 }
 
 fn world(placements: &[Placement]) -> World {
-    let mut world = World::new(12);
+    let mut world = World::new(12, 1);
     for &placement in placements {
         world.add(placement).unwrap();
     }
@@ -310,6 +312,7 @@ fn snapshot_sprite_behind_glass() {
         texture: TextureType::TREE_CONE as i32,
         height: 1.0,
         angle: 0.0,
+        z: 0.0,
     });
     assert_snapshot("sprite_behind_glass", &world, &camera(4.5, 7.5, 0.0, 0));
 }
@@ -381,4 +384,122 @@ fn snapshot_roof_from_above() {
         segment(SegmentKind::Wall, 4.0, 5.9, 3.0),
     ]);
     assert_snapshot("roof_from_above", &world, &camera(4.5, 9.5, 1.5, -40));
+}
+
+// The placement moved to another story.
+fn on_story(placement: Placement, story: usize) -> Placement {
+    match placement {
+        Placement::Area(area) => Placement::Area(Area { story, ..area }),
+        Placement::Segment(segment) => Placement::Segment(Segment { story, ..segment }),
+        other => other,
+    }
+}
+
+// Like world, with a ground story and one upper story.
+fn two_story_world(placements: &[Placement]) -> World {
+    let mut world = World::new(12, 2);
+    for &placement in placements {
+        world.add(placement).unwrap();
+    }
+    world
+}
+
+// A wall along y (east) starting at (x, y), with the game's default thickness.
+fn east_wall(x: f64, y: f64, length: f64) -> Placement {
+    Placement::Segment(Segment {
+        kind: SegmentKind::Wall,
+        direction: Direction::East,
+        x,
+        y,
+        length,
+        thickness: 0.1,
+        story: 0,
+    })
+}
+
+// From the road, a two-story house: a door below and a window above in its south wall.
+#[test]
+fn snapshot_two_stories_from_outside() {
+    let mut placements = vec![area(0, 0, 12, 12, false, false, true)];
+    for story in [0, 1] {
+        let front_middle = if story == 0 {
+            SegmentKind::Door
+        } else {
+            SegmentKind::Window
+        };
+        for placement in [
+            area(2, 2, 5, 4, true, true, false),
+            segment(SegmentKind::Wall, 2.0, 2.0, 5.0),
+            segment(SegmentKind::Wall, 2.0, 5.9, 2.0),
+            segment(front_middle, 4.0, 5.9, 1.0),
+            segment(SegmentKind::Wall, 5.0, 5.9, 2.0),
+            east_wall(2.0, 2.0, 4.0),
+            east_wall(6.9, 2.0, 4.0),
+        ] {
+            placements.push(on_story(placement, story));
+        }
+    }
+    let world = two_story_world(&placements);
+    assert_snapshot(
+        "two_stories_from_outside",
+        &world,
+        &camera(4.5, 9.5, 0.0, 30),
+    );
+}
+
+// Indoors on both stories, with a gap in the slab between them at cells (4, 4) and (5, 4),
+// a wall across y = 2 on both, a window in the upper one, and a tree upstairs.
+fn gap_world() -> World {
+    let mut placements = Vec::new();
+    for story in [0, 1] {
+        for placement in [
+            area(0, 0, 12, 12, true, true, false),
+            segment(SegmentKind::Wall, 1.0, 2.0, 3.0),
+            segment(
+                if story == 0 {
+                    SegmentKind::Wall
+                } else {
+                    SegmentKind::Window
+                },
+                4.0,
+                2.0,
+                2.0,
+            ),
+            segment(SegmentKind::Wall, 6.0, 2.0, 3.0),
+        ] {
+            placements.push(on_story(placement, story));
+        }
+    }
+    placements.push(area(4, 4, 2, 1, true, false, false));
+    placements.push(on_story(area(4, 4, 2, 1, false, true, false), 1));
+    let mut world = two_story_world(&placements);
+    world.add_sprite(SpritePlacement {
+        x: 5.0,
+        y: 3.0,
+        texture: TextureType::TREE_CONE as i32,
+        height: 0.8,
+        angle: 0.0,
+        z: 1.0,
+    });
+    world
+}
+
+// Hovering in the gap with the eyes just under the slab, looking up into the upper story.
+#[test]
+fn snapshot_upper_story_through_gap() {
+    assert_snapshot(
+        "upper_story_through_gap",
+        &gap_world(),
+        &camera(5.0, 4.6, 0.4, 30),
+    );
+}
+
+// Standing on the upper floor, looking down through the gap at the ground story.
+#[test]
+fn snapshot_ground_story_through_gap() {
+    assert_snapshot(
+        "ground_story_through_gap",
+        &gap_world(),
+        &camera(5.0, 5.8, 1.0, -50),
+    );
 }

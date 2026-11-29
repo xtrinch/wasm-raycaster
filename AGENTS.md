@@ -39,8 +39,10 @@
 - Author geometry, sprites and models as placements in `level.ts`; `World` compiles
   them into the grid, which is the only runtime geometry. Change the level at runtime
   only through `World` (add, remove, move); do not hand-edit grid cells.
-- Floor bit 1 controls the ground floor; ceiling bit 2 controls both the ceiling
-  underside and roof top. Wall bottoms and tops use the same wall footprint check.
+- The grid has one layer per story, ground first, all in the same bit layout. Floor
+  bit 1 controls a story's floor; ceiling bit 2 controls both the ceiling underside and
+  roof top. Either one makes the slab between two stories, which `slab_at` decides for
+  rendering and movement alike. Wall bottoms and tops use the same wall footprint check.
 - Wall directions 1/2/3 use consecutive bits 6/7/8; window flags 1/2 use bits
   9/10. Bit 11 is reserved; wall count and geometry stay at bits 12-63.
 - The previous stairs/roof prototype is saved on `stairs-roof-prototype`.
@@ -49,10 +51,12 @@
 - G/H ascend and descend; releasing both hovers until landing. Roof coverage is
   shared by Rust rendering and movement queries, including thin-wall tops.
 - Player x/y/z and movement distances use world units: one cell is 1 by 1,
-  ground is z=0 and existing wall/roof tops are z=1. Scale z by canvas height
-  only during rendering projection; collision must not depend on canvas size.
-- Only one story is supported: ground at 0 and ceiling/roof at wall-top height 1.
-  Do not add multi-story configuration or rendering paths ahead of that feature.
+  ground is z=0 and story k runs from z=k to k+1, so wall tops are whole numbers.
+  Scale z by canvas height only during rendering projection; collision must not
+  depend on canvas size.
+- A world has a fixed number of stories, each one unit tall, set when it is built.
+  Players reach other stories only by flying through gaps in the slabs; stairs come
+  later (see `docs/stairs/NEXT-STEPS.md`).
 - Generated bindings live in `packages/app/wasm/` (gitignored). Rebuild them
   whenever a Rust export changes; do not hand-edit generated files.
 

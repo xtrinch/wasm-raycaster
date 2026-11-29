@@ -23,7 +23,8 @@ const FURNITURE_SCALE = 0.45;
 // The player starts at (4, 4) facing north (-y); see gameLoop.ts. Built once the WASM
 // module has loaded (gameContext.tsx), since the world lives there.
 export function buildLevel(): WasmWorld {
-  const world = new WasmWorld(13);
+  // A ground story and one upper story, reached by flying (G) through a gap in the ceiling.
+  const world = new WasmWorld(13, 2);
   const peasant = addMesh(world, peasantMesh);
   const ranger = addMesh(world, rangerMesh);
   const bed = addMesh(world, bedMesh);
@@ -39,6 +40,26 @@ export function buildLevel(): WasmWorld {
     area({ x: 11, y: 2, w: 1, h: 1, road: true }),
     area({ x: 8, y: 5, w: 4, h: 2, road: true }),
     area({ x: 3, y: 9, w: 1, h: 1, road: true }),
+    // The gap in the ceiling just ahead of the player start, up into the upper story.
+    area({ x: 4, y: 3, w: 2, h: 1, floor: true }),
+
+    // Upper story over the west part of the building: x 2-8, y 2-7, with the same gap in
+    // its floor. Its east door opens onto the ground story's roof.
+    area({ x: 2, y: 2, w: 6, h: 5, floor: true, ceiling: true, story: 1 }),
+    area({ x: 4, y: 3, w: 2, h: 1, ceiling: true, story: 1 }),
+    wall({ x: 2, y: 2, direction: "north", length: 2, story: 1 }),
+    window({ x: 4, y: 2, direction: "north", length: 1, story: 1 }),
+    wall({ x: 5, y: 2, direction: "north", length: 3, story: 1 }),
+    wall({ x: 2, y: 6.9, direction: "north", length: 3, story: 1 }),
+    window({ x: 5, y: 6.9, direction: "north", length: 1, thickness: 0.1, story: 1 }),
+    wall({ x: 6, y: 6.9, direction: "north", length: 2, story: 1 }),
+    wall({ x: 2, y: 2, direction: "east", length: 2, story: 1 }),
+    window({ x: 2, y: 4, direction: "east", length: 2, story: 1 }),
+    wall({ x: 2, y: 6, direction: "east", length: 1, story: 1 }),
+    wall({ x: 7.9, y: 2, direction: "east", length: 2, story: 1 }),
+    door({ x: 7.9, y: 4, direction: "east", length: 1, story: 1 }),
+    wall({ x: 7.9, y: 5, direction: "east", length: 2, story: 1 }),
+    sprite({ x: 3, y: 5, z: 1, height: 0.7, texture: TextureType.PILLAR }),
 
     // Walls running along x (north)
     wall({ x: 2, y: 2, direction: "north", length: 1 }),

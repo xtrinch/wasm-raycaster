@@ -87,6 +87,7 @@ fn quad_matches_sprite_projection() {
         &position,
         0.0,
         -2.0,
+        0.0,
         1.0,
         WIDTH,
         HEIGHT,
@@ -150,6 +151,7 @@ fn mesh_then_stripe(mesh_y: f32, texture: TextureType, alpha: u8) -> [u8; 3] {
         column: (WIDTH / 2) as u32,
         distance: 2.0,
         distance_fixed: 0,
+        z: 0.0,
     });
     let mut column_depth = vec![f32::INFINITY; WIDTH as usize];
     draw_sprites(
@@ -254,7 +256,7 @@ fn place_model(world: &mut World, x: f64, y: f64, half_x: f64, half_y: f64) -> u
 
 #[test]
 fn model_footprints_register_every_cell_they_touch() {
-    let mut world = World::new(9);
+    let mut world = World::new(9, 1);
     // Footprint x 1.5..3, y 2.5..3.2.
     let id = place_model(&mut world, 2.25, 2.85, 0.75, 0.35);
 
@@ -276,7 +278,7 @@ fn only_models_in_cells_the_rays_reach_are_found() {
     for x in 0..size {
         grid[2 * size + x] = 0x0A10_1041;
     }
-    let mut world = World::new(size);
+    let mut world = World::new(size, 1);
     let in_front = place_model(&mut world, 4.5, 3.5, 0.3, 0.3); // x 4.2..4.8, y 3.2..3.8
     place_model(&mut world, 4.5, 1.5, 0.3, 0.3); // behind the wall
     place_model(&mut world, 4.5, 5.5, 0.3, 0.3); // behind the camera

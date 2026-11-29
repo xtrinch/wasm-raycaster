@@ -7,7 +7,7 @@ fn player_at(x: f32, y: f32, z: f32) -> Player {
 
 // A 3 by 3 world with one wall along x, from y = 1 to 1.1, across the whole width.
 fn walled_world() -> World {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     world
         .add(Placement::Segment(Segment {
             kind: SegmentKind::Wall,
@@ -16,6 +16,7 @@ fn walled_world() -> World {
             y: 1.0,
             length: 3.0,
             thickness: 0.1,
+            story: 0,
         }))
         .unwrap();
     world
@@ -65,7 +66,7 @@ fn rotating_turns_the_direction_and_camera_plane_together() {
 
 #[test]
 fn flying_hovers_until_landing() {
-    let world = World::new(3);
+    let world = World::new(3, 1);
     let mut player = player_at(1.5, 1.5, 0.0);
     player.fly(0.5, 0.1, &world);
     assert!(player.jetpack_active());
@@ -81,7 +82,7 @@ fn flying_hovers_until_landing() {
 
 #[test]
 fn gravity_pulls_the_feet_down_when_not_hovering() {
-    let world = World::new(3);
+    let world = World::new(3, 1);
     let mut player = player_at(1.5, 1.5, 0.3);
     player.move_vertical(0.0, 0.1, &world);
     assert!((player.z() - 0.2).abs() < 1e-6, "z = {}", player.z());

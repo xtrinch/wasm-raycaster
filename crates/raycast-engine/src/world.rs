@@ -2,7 +2,9 @@
 // added with an id so it can be removed or moved while the game runs. Every edit re-encodes
 // only the cells it touches into the packed grid that rendering and movement read; the bit
 // layout is documented in gridMap.ts. Positions are world units (one cell is 1 by 1);
-// wall, door and window geometry must use multiples of 0.1, the grid's precision.
+// wall, door and window geometry must use multiples of 0.1, the grid's precision. The world
+// has a fixed number of stories, each one unit tall: story k runs from z = k to k + 1, and
+// its areas and segments are packed into its own layer of the grid.
 
 use crate::helpers::{footprint_cells, Cell, CollisionBox, CollisionCells, Sprite};
 use crate::world_helpers::*;
@@ -12,8 +14,9 @@ use std::collections::HashMap;
 
 pub struct World {
     size: usize,
-    grid: Vec<u64>, // packed cells, row-major
-    cells: Vec<CellState>,
+    stories: usize,
+    grid: Vec<u64>, // packed cells: a row-major size by size layer per story, ground first
+    cells: Vec<CellState>, // aligned with grid
     items: HashMap<u32, Item>,
     next_id: u32,
     meshes: Vec<Mesh>,
@@ -23,11 +26,13 @@ pub struct World {
 }
 
 impl World {
-    pub fn new(size: usize) -> Self {
+    pub fn new(size: usize, stories: usize) -> Self {
+        assert!(stories >= 1, "a world needs at least one story");
         Self {
             size,
-            grid: vec![0; size * size],
-            cells: vec![CellState::default(); size * size],
+            stories,
+            grid: vec![0; size * size * stories],
+            cells: vec![CellState::default(); size * size * stories],
             items: HashMap::new(),
             next_id: 1,
             meshes: Vec::new(),
@@ -51,7 +56,7 @@ impl World {
         let mut indexes = Vec::new();
         for y in area.y..area.y + area.h {
             for x in area.x..area.x + area.w {
-                indexes.push(self.index(x as i64, y as i64, "area")?);
+                indexes.push(self.index(x as i64, y as i64, area.story, "area")?);
             }
         }
         let flags = Flags {
@@ -106,7 +111,7 @@ impl World {
                 } else {
                     (along_cell, across_cell)
                 };
-                let index = self.index(x, y, &what)?;
+                let index = self.index(x, y, segment.story, &what)?;
                 placed.push((
                     index,
                     Piece {
@@ -127,7 +132,15 @@ impl World {
         for &(index, piece) in &placed {
             let mut pieces = self.cells[index].pieces.clone();
             pieces.push(piece);
-            let where_ = format!("cell ({}, {})", index % self.size, index / self.size);
+            let layer = self.size * self.size;
+            let mut where_ = format!(
+                "cell ({}, {})",
+                index % self.size,
+                index % layer / self.size
+            );
+            if index >= layer {
+                where_ += &format!(" of story {}", index / layer);
+            }
             if pieces.len() > 3 {
                 return Err(format!(
                     "{where_} needs {} segments; a cell holds at most 3",
@@ -170,6 +183,7 @@ impl World {
             column: 0,
             distance: 0.,
             distance_fixed: 0,
+            z: placement.z as f32,
         };
         let cell = self.place_sprite(id, sprite);
         self.items.insert(id, Item::Sprite { cell });
@@ -248,6 +262,11 @@ impl World {
         self.size
     }
 
+    pub fn stories(&self) -> usize {
+        self.stories
+    }
+
+    // Every story's layer, ground first; story_layer picks one out.
     pub fn grid(&self) -> &[u64] {
         &self.grid
     }
@@ -277,18 +296,32 @@ impl World {
         }
     }
 
+    // A model's lowest and highest points in world units.
+    pub fn model_heights(&self, id: u32) -> Option<(f32, f32)> {
+        match self.items.get(&id) {
+            Some(Item::Model(placed)) => Some((placed.model.z as f32, placed.top)),
+            _ => None,
+        }
+    }
+
     pub fn solids(&self) -> &CollisionCells {
         &self.solids
     }
 
-    fn index(&self, x: i64, y: i64, what: &str) -> Result<usize, String> {
+    fn index(&self, x: i64, y: i64, story: usize, what: &str) -> Result<usize, String> {
         let size = self.size as i64;
         if x < 0 || y < 0 || x >= size || y >= size {
             return Err(format!(
                 "{what} reaches cell ({x}, {y}) outside the {size}x{size} grid"
             ));
         }
-        Ok((y * size + x) as usize)
+        if story >= self.stories {
+            return Err(format!(
+                "{what} is on story {story}, but the world has {} stories",
+                self.stories
+            ));
+        }
+        Ok(story * self.size * self.size + (y * size + x) as usize)
     }
 
     // Re-packs a cell whose flags changed or which lost a segment. Any one or two segments
@@ -330,6 +363,7 @@ impl World {
                     min_y,
                     max_x,
                     max_y,
+                    bottom: placed.model.z as f32,
                     top: placed.top,
                 },
             );

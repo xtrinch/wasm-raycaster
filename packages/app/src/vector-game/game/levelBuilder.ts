@@ -1,6 +1,8 @@
 // Levels are written as placements at world x/y and added to a WasmWorld, which compiles
 // them into its grid cells, sprites and model triangles (src/world.rs). Positions are world
 // units (one cell is 1 by 1); grid geometry must use multiples of 0.1, the grid's precision.
+// Areas and segments belong to a story; story k runs from height k to k + 1, and 0 is the
+// ground story.
 
 import { TextureType, WasmWorld } from "../../../wasm";
 import type { Color, Mesh } from "./objModel";
@@ -17,6 +19,7 @@ export interface AreaPlacement {
   floor?: boolean;
   ceiling?: boolean;
   road?: boolean;
+  story: number; // 0 is the ground story
 }
 
 export interface SegmentPlacement {
@@ -27,6 +30,7 @@ export interface SegmentPlacement {
   y: number;
   length: number;
   thickness: number;
+  story: number; // runs from the story's floor to its ceiling
 }
 
 export interface SpritePlacement {
@@ -36,6 +40,7 @@ export interface SpritePlacement {
   texture: TextureType;
   height: number; // multiplier of one wall height
   angle: number; // 0-360
+  z: number; // height of its bottom in world units
 }
 
 // A 3D model; it blocks movement only when solid.
@@ -54,23 +59,25 @@ export interface ModelPlacement {
 
 export type Placement = AreaPlacement | SegmentPlacement | SpritePlacement | ModelPlacement;
 
-type AreaOptions = Omit<AreaPlacement, "type">;
+type AreaOptions = Omit<AreaPlacement, "type" | "story"> & { story?: number };
 type SegmentOptions = {
   x: number;
   y: number;
   direction: SegmentDirection;
   length: number;
   thickness?: number;
+  story?: number;
 };
 
 // Later areas replace the flags of earlier ones.
-export const area = (options: AreaOptions): AreaPlacement => ({ type: "area", ...options });
+export const area = (options: AreaOptions): AreaPlacement => ({ type: "area", story: 0, ...options });
 
 const segment = (kind: SegmentKind, defaultThickness: number, options: SegmentOptions) => ({
   type: "segment" as const,
   kind,
   ...options,
   thickness: options.thickness ?? defaultThickness,
+  story: options.story ?? 0,
 });
 
 export const wall = (options: SegmentOptions): SegmentPlacement => segment("wall", 0.1, options);
@@ -78,17 +85,21 @@ export const door = (options: SegmentOptions): SegmentPlacement => segment("door
 export const window = (options: SegmentOptions): SegmentPlacement => segment("window", 0, options);
 
 // A square block of wall with its low corner at x/y.
-export const pillar = (options: { x: number; y: number; size: number }): SegmentPlacement =>
+export const pillar = (options: { x: number; y: number; size: number; story?: number }): SegmentPlacement =>
   segment("wall", options.size, {
     x: options.x,
     y: options.y,
     direction: "east",
     length: options.size,
+    story: options.story,
   });
 
-export const sprite = (options: Omit<SpritePlacement, "type" | "angle"> & { angle?: number }): SpritePlacement => ({
+export const sprite = (
+  options: Omit<SpritePlacement, "type" | "angle" | "z"> & { angle?: number; z?: number }
+): SpritePlacement => ({
   type: "sprite",
   angle: 0,
+  z: 0,
   ...options,
 });
 

@@ -21,7 +21,8 @@ pub enum Direction {
     North, // runs along x
 }
 
-// Floor, ceiling/roof and road flags for whole cells; later areas replace earlier flags.
+// Floor, ceiling/roof and road flags for whole cells of one story; later areas replace
+// earlier flags.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct Area {
     pub x: i32, // whole cells
@@ -34,6 +35,8 @@ pub struct Area {
     pub ceiling: bool,
     #[serde(default)]
     pub road: bool,
+    #[serde(default)]
+    pub story: usize, // 0 is the ground story; its floor is the ground
 }
 
 // A wall, door or window; pillars are square walls.
@@ -45,6 +48,8 @@ pub struct Segment {
     pub y: f64,
     pub length: f64,
     pub thickness: f64,
+    #[serde(default)]
+    pub story: usize, // runs from the story's floor to its ceiling
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -54,6 +59,8 @@ pub struct SpritePlacement {
     pub texture: i32, // TextureType
     pub height: f64,  // multiplier of one wall height
     pub angle: f64,   // 0-360
+    #[serde(default)]
+    pub z: f64, // height of its bottom in world units; a story's floor is at its number
 }
 
 // A placed mesh; it blocks movement only when solid.
