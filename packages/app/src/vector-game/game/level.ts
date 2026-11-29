@@ -70,7 +70,10 @@ export function buildLevel(): WasmWorld {
     wall({ x: 2, y: 2, direction: "north", length: 1 }),
     window({ x: 3, y: 2, direction: "north", length: 1 }),
     wall({ x: 4, y: 2, direction: "north", length: 7.1 }),
-    wall({ x: 1, y: 2.9, direction: "north", length: 1 }),
+    // The porch's north wall, with a narrow window flush in it.
+    wall({ x: 1, y: 2.9, direction: "north", length: 0.3 }),
+    window({ x: 1.3, y: 2.9, direction: "north", length: 0.4, thickness: 0.1 }),
+    wall({ x: 1.7, y: 2.9, direction: "north", length: 0.3 }),
     wall({ x: 11, y: 3, direction: "north", length: 1 }),
     wall({ x: 1, y: 4, direction: "north", length: 1 }),
     wall({ x: 8, y: 4.9, direction: "north", length: 1 }),
@@ -90,7 +93,10 @@ export function buildLevel(): WasmWorld {
 
     // Walls running along y (east)
     wall({ x: 2, y: 2, direction: "east", length: 1 }),
-    door({ x: 1, y: 3, direction: "east", length: 1 }),
+    // The porch door, narrowed to 0.6 with a strip of wall on each side.
+    wall({ x: 1, y: 3, direction: "east", length: 0.2 }),
+    door({ x: 1, y: 3.2, direction: "east", length: 0.6 }),
+    wall({ x: 1, y: 3.8, direction: "east", length: 0.2 }),
     window({ x: 2, y: 4.1, direction: "east", length: 2.9 }),
     wall({ x: 2, y: 7, direction: "east", length: 3 }),
     wall({ x: 2.9, y: 9, direction: "east", length: 1 }),
