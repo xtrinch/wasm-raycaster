@@ -208,8 +208,9 @@ pub fn raycast_column(
 ) {
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
     // The eye's story's first wall or door hides the rest of that story; the ray continues
-    // through the other stories to find walls visible over, under or beyond it.
-    let eye_story = position.eye_story(stories);
+    // through the other stories to find walls visible over, under or beyond it. Above the top
+    // story there is no eye's story.
+    let eye_story = position.eye_story().filter(|&story| story < stories);
     let mut occupied_cells: Vec<(Cell, HiddenHeights)> = Vec::new();
     let mut segment_hits: SmallVec<[Sprite; 4]> = SmallVec::new();
 
@@ -940,12 +941,12 @@ impl Position {
         self.z + EYE_HEIGHT
     }
 
-    // The story the eyes are in, whose walls hide the rest of it; None above the top story
-    // or above its walls' tops, where walls hide nothing behind them.
-    pub fn eye_story(&self, stories: usize) -> Option<usize> {
+    // The story the eyes are in, whose walls hide the rest of it; None while the eyes are above
+    // that story's walls' tops, where its walls hide nothing behind them.
+    pub fn eye_story(&self) -> Option<usize> {
         let eye = self.eye();
-        Some(eye.floor() as usize)
-            .filter(|&story| story < stories && eye - (story as f32) < 1.0 - SLAB_THICKNESS)
+        let story = eye.floor().max(0.0);
+        (eye - story < 1.0 - SLAB_THICKNESS).then_some(story as usize)
     }
 }
 
