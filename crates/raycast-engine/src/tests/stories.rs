@@ -342,7 +342,7 @@ fn wall_hits(world: &World, y: f32, south: bool) -> Vec<(i32, i32, f32)> {
 }
 
 #[test]
-fn a_wall_beside_a_slab_ends_at_its_underside_with_the_edge_above_it_outside() {
+fn every_wall_ends_a_slab_thickness_under_its_story_top_with_a_band_where_a_slab_touches_it() {
     // A roofed room over rows 3 to 5, open air over rows 0 to 2, and its north wall at
     // y = 2.9 to 3, in the open-air cells.
     let world = build(
@@ -359,16 +359,13 @@ fn a_wall_beside_a_slab_ends_at_its_underside_with_the_edge_above_it_outside() {
     // From inside it ends at the ceiling; from outside the slab's edge shows above it.
     assert_eq!(wall_hits(&world, 4.5, false), vec![short_wall]);
     assert_eq!(wall_hits(&world, 0.5, true), vec![short_wall, edge]);
-    // A wall with no slab on either side is the full story.
+    // A wall no slab touches is just as tall, with no band.
     let garden = build(
         6,
         1,
         &[area(0, 0, 6, 6, true, false, 0), wall(0.0, 2.9, 6.0, 0)],
     );
-    assert_eq!(
-        wall_hits(&garden, 0.5, true),
-        vec![(TextureType::WALL as i32, 100, 0.0)]
-    );
+    assert_eq!(wall_hits(&garden, 0.5, true), vec![short_wall]);
 }
 
 #[test]
@@ -415,4 +412,33 @@ fn a_wall_end_past_a_slab_ends_at_its_underside_like_the_rest_of_the_wall() {
         .map(|hit| hit.height)
         .collect();
     assert_eq!(stub, vec![90]);
+}
+
+#[test]
+fn a_standalone_pillar_is_as_tall_as_every_wall_and_its_top_holds_the_player() {
+    // A 0.6 square pillar in open air, from (1.2, 1.2).
+    let world = build(
+        3,
+        1,
+        &[Placement::Segment(Segment {
+            kind: SegmentKind::Wall,
+            direction: Direction::East,
+            x: 1.2,
+            y: 1.2,
+            length: 0.6,
+            thickness: 0.6,
+            story: 0,
+        })],
+    );
+    let wall_top = 1.0 - SLAB_THICKNESS;
+    let mut player = player_at(1.5, 1.5, 1.0);
+    player.move_vertical(-0.5, 0.1, &world);
+    assert!((player.z() - wall_top).abs() < 1e-6, "z = {}", player.z());
+    // Beside it, walking into it at the ground is blocked; above its top it is not.
+    let mut below = player_at(1.5, 2.6, 0.0);
+    below.walk(0.5, &world);
+    assert!(below.y() > 1.8, "walked into the pillar: y = {}", below.y());
+    let mut above = player_at(1.5, 2.6, wall_top);
+    above.walk(0.5, &world);
+    assert!((above.y() - 2.1).abs() < 1e-6, "y = {}", above.y());
 }

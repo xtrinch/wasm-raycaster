@@ -106,11 +106,9 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
   `player.ts` brings it back to 0 at 100 px/s through `Player::level_pitch`.
 - **Depth** in every buffer is perpendicular distance along the view direction, not
   Euclidean distance. See [section 7](#7-depth-and-compositing).
-- **No wall height in the grid.** A wall, door or window touched by a slab (over its own
-  cell, or over any cell it borders, across its thickness or at its ends) reaches from its
-  story's floor to the slab's underside, 0.9 tall, seen from either side. A wall no slab
-  touches is the full story. Its texture spans that height, so frames are never cut
-  off by a ceiling.
+- **No wall height in the grid.** Every wall, door, window and pillar reaches from its
+  story's floor to one slab thickness under the story's top: 0.9 tall, slab or not, so a
+  ceiling meets it exactly. Its texture spans that height.
 
 ## 3. Startup and the frame loop
 
@@ -244,8 +242,9 @@ Texture selection for plane k reads the cell in story k (above the plane) and in
 
 - **Seen from above**: road where story k's road bit is set, floor where its floor bit is
   set. Otherwise on the ground, floor inside a wall footprint; on a higher plane, the roof
-  texture where story k − 1's ceiling bit is set, or inside one of its wall footprints (a
-  wall top). Wall tops reuse the same footprint as wall bottoms (`wall_slots`,
+  texture where story k − 1's ceiling bit is set. One slab thickness lower, a second surface
+  shows the tops of story k − 1's walls where no slab covers them, with the roof texture.
+  Wall tops reuse the same footprint as wall bottoms (`wall_slots`,
   `inside_wall_footprint`).
 - **Seen from below**: the ceiling texture where story k − 1's ceiling bit is set. Where only
   story k has a floor or road, the slab is bare concrete, the roof texture.
@@ -282,18 +281,20 @@ steps, set in `Camera`. It is a step count, not a distance.
   plane, and is not emitted once that story is done or out of sight, nor when a wall or door
   of that story in the same cell is as near or nearer, since that wall brings its own band.
   Edges never finish a story.
-- **Slab bands over walls.** A wall hit that a slab touches is 0.9 tall. Seen from
-  open air (the cell just in front of the hit has no slab), the slab's edge shows above it as
-  a band: a second hit at the same point, `SLAB_THICKNESS` tall, with the roof texture. From
-  under the slab the ceiling meets the wall instead. A wall no slab touches is the full
-  story.
+- **Slab bands over walls.** Where a slab touches a wall (over its own cell, or over any
+  cell it borders, across its thickness or at its ends) and the wall is seen from open air
+  (the cell just in front of the hit has no slab), the slab's edge shows above it as a band:
+  a second hit at the same point, `SLAB_THICKNESS` tall, with the roof texture. From under
+  the slab the ceiling meets the wall instead. A wall no slab touches gets no band.
+- **Eye above its story's walls.** With the eye in the top slab thickness of a story, over
+  its walls' tops, that story's walls no longer hide the rest of it.
 - **Cells with segments.** Each slot is intersected as a thin box: its front face, and if
   that misses, the side face across its thickness. The intersection uses `geo` lines and
   `LineInterval::relate`. Doors and windows stretch their texture coordinate over their own
   length.
 - **Hits** go into the column's `segment_hits` as one-pixel-wide `Sprite`s, each carrying its
   texture type (wall, door or window), the hit `fract`, the Euclidean distance, its story's
-  floor height as `z` and its height: 0.9 where a slab touches the wall, else 1. A hit is pushed when it is nearer than the nearest wall or door found
+  floor height as `z` and its height, 0.9 of a story. A hit is pushed when it is nearer than the nearest wall or door found
   so far in its cell, and always outside the eye's story. Windows never become the nearest wall, so every
   window hit is pushed. Slots are tested in slot order, so a farther slot tested first is
   pushed too; the painter's sort draws the nearer one over it.
@@ -443,8 +444,8 @@ the HUD and minimap.
 
 - It gathers collision boxes from every cell overlapping the step's bounding box widened by
   `PLAYER_RADIUS` (0.2):
-  - wall and window slots decoded from every story's layer, from the story's floor to its
-    ceiling. Doors are excluded, so they are always passable;
+  - wall and window slots decoded from every story's layer, from the story's floor up to
+    0.9 of the story. Doors are excluded, so they are always passable;
   - every slab, over its whole cell and one slab thickness tall, so a player hovering in a
     gap cannot walk into a slab's thickness;
   - solid model boxes from `CollisionCells`, from the model's `z` to its top.
@@ -459,7 +460,8 @@ the HUD and minimap.
 
 - **Solid planes** (`plane_cover_at`): plane k is solid at the feet where `slab_at` covers
   the cell, with its top at k and its underside at k − `SLAB_THICKNESS`; otherwise inside a
-  wall footprint in story k − 1 (its top) or story k (its bottom), with both at k. The floor
+  wall footprint in story k − 1, whose top is at k − `SLAB_THICKNESS`, or in story k, whose
+  bottom is at k. The floor
   pass draws the same coverage.
 - **Support** under the feet: the top of the highest solid plane at or below them, or the
   ground, or a higher solid-model top at or below the feet.
@@ -552,8 +554,8 @@ Per-frame bookkeeping is negligible next to the per-pixel passes:
 - **Weapon overlay.** `drawWeapon` draws on the 2D canvas inside `camera.render`. Then
   `drawCanvas` calls `putImageData`, which replaces every canvas pixel. In this order, the
   weapon is overwritten every frame; headless Edge screenshots show no weapon.
-- **Fixed wall height.** Walls are one story tall, less the slab over them. Doors are
-  wall-like slots that render with the door texture and never collide. They do not open.
+- **Fixed wall height.** Every wall is 0.9 of a story tall. Doors are wall-like slots that
+  render with the door texture and never collide. They do not open.
 - **Stories by flight only.** There are no stairs; the player flies (G/H) through gaps in the
   slabs between stories.
 - **Window texture stretch.** A window's thickness is usually 0. Its texture is stretched

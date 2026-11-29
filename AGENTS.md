@@ -44,7 +44,8 @@
   roof top. Either one makes the slab between two stories, which `slab_at` decides for
   rendering and movement alike. Every roof and ceiling is a slab one thin wall thick
   (`SLAB_THICKNESS`), filling the top of the story below it, so floors and roof tops stay
-  at whole heights. Wall bottoms and tops use the same wall footprint check.
+  at whole heights. Every wall, door, window and pillar is one slab thickness shorter than
+  its story, slab or not. Wall bottoms and tops use the same wall footprint check.
 - Wall directions 1/2/3 use consecutive bits 6/7/8; window flags 1/2 use bits
   9/10. Bit 11 is reserved; wall count and geometry stay at bits 12-63.
 - The previous stairs/roof prototype is saved on `stairs-roof-prototype`.
