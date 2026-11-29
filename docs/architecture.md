@@ -270,6 +270,8 @@ steps, set in `Camera`. It is a step count, not a distance.
   solid already fills (`FilledRows`, one bit per row, row 0 at the top). Because cells are
   visited nearest first, a filled row is always filled by something nearer than anything the
   ray meets afterwards.
+  - In each cell, a story whose whole height lands only on filled rows, anywhere between
+    the cell's near and far edges, is skipped: none of its walls there could show.
   - In each cell the hits (walls, doors, windows, wall bands and slab edges) are sorted by
     distance. Before each one, the slabs over the cell fill the rows they cover up to it: a
     slab's top seen from above, its underside from below. After the last, they fill the rest

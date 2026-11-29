@@ -412,6 +412,18 @@ pub fn raycast_column(
         for story in 0..stories {
             let value: u64 = values[story];
             let num_walls = get_bits(value, 12);
+            // A story whose whole height lands only on filled rows, anywhere between the cell's
+            // near and far edges, has nothing here that could show; skip its walls.
+            if num_walls > 0 {
+                let (bottom, top) = (story as f32, story as f32 + 1.0);
+                let (first, end) = rows_between(
+                    row_at(top, t_near).min(row_at(top, t_exit)),
+                    row_at(bottom, t_near).max(row_at(bottom, t_exit)),
+                );
+                if filled.all_filled(first, end) {
+                    continue;
+                }
+            }
 
             // if wall bit is set
             if num_walls > 0 {
