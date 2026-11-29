@@ -116,7 +116,8 @@ fn flying_through_a_gap_reaches_the_upper_floor() {
     player.fly(1.2, 0.1, &world);
     assert!((player.z() - 1.2).abs() < 1e-6, "z = {}", player.z());
     player.fly(1.0, 0.1, &world);
-    assert!((player.z() - 1.39).abs() < 1e-6, "z = {}", player.z());
+    let cap = 2.0 - SLAB_THICKNESS - EYE_HEIGHT - 0.01;
+    assert!((player.z() - cap).abs() < 1e-5, "z = {}", player.z());
     // Across onto the upper floor, then down until landing on it.
     player.walk(1.0, &world);
     assert_eq!(player.y(), 2.5);
@@ -133,8 +134,10 @@ fn a_ceiling_without_a_gap_caps_flight() {
     let world = build(6, 2, &two_stories(true));
     let mut player = player_at(1.5, 1.5, 0.0);
     player.fly(1.0, 0.1, &world);
-    // The slab's underside is at 0.9, one slab thickness under the upper floor.
-    assert!((player.z() - 0.39).abs() < 1e-6, "z = {}", player.z());
+    // The slab's underside is at 0.9, one slab thickness under the upper floor; the eyes stay
+    // just under it.
+    let cap = 1.0 - SLAB_THICKNESS - EYE_HEIGHT - 0.01;
+    assert!((player.z() - cap).abs() < 1e-5, "z = {}", player.z());
 }
 
 #[test]
@@ -147,7 +150,7 @@ fn a_slab_blocks_walking_into_its_thickness() {
     }
     assert!(player.y() > 3.0, "walked into the slab: y = {}", player.y());
     // Above the upper floor, or under the ceiling, the slab is no obstacle.
-    for z in [1.0, 0.39] {
+    for z in [1.0, 1.0 - SLAB_THICKNESS - EYE_HEIGHT - 0.01] {
         let mut player = player_at(3.5, 3.5, z);
         for _ in 0..20 {
             player.walk(0.05, &world);

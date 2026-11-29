@@ -86,7 +86,10 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
   story below its plane: its top, the floor or roof, is at z = k and its underside, the
   ceiling, at k − 0.1. Players move between stories only by flying through gaps in those
   slabs; there are no stairs yet.
-- **Eye height** is `z + 0.5`. `move_vertical` and the renderers all assume this.
+- **Eye height** is `z + EYE_HEIGHT` (0.55). `move_vertical` and the renderers all use it.
+- **Scale.** The level treats one world unit as 3 m: a 0.9 ceiling is 2.7 m, the eyes are
+  at 1.65 m, the women (1.78 m) are 0.59 tall, and furniture modelled in metres is scaled by
+  1/3 (`level.ts`).
 - **Cells** are `(floor(x), floor(y))`, typed `Cell = (i32, i32)`. Cells can be negative or
   lie outside the grid. Grid reads outside the grid return 0, which means empty with no floor.
 - **Segments and slots.** A segment is a wall, door or window placement: a straight piece
@@ -262,7 +265,7 @@ steps, set in `Camera`. It is a step count, not a distance.
 
 - **Stories.** The ray reads every story's layer at each cell. A story is done at the first
   wall or door that hides the rest of it:
-  - in the eye's story (the eye is at `z + 0.5`), any wall or door;
+  - in the eye's story (the eye is at `z + EYE_HEIGHT`), any wall or door;
   - in a story above or below it, one no nearer than where the next story towards the eye
     was done, since that story's wall then covers the gap above or below this one;
   - when the eye's story is done and every cell so far had a slab over it (or under it), all
@@ -453,7 +456,7 @@ the HUD and minimap.
   cannot tunnel.
 - If the full step is blocked, it tries the x-only step, then the y-only step, so the player
   slides along walls.
-- Feet at or above a box's top pass over it, and so do eyes (`EYE_HEIGHT`, 0.5 above the
+- Feet at or above a box's top pass over it, and so do eyes (`EYE_HEIGHT`, 0.55 above the
   feet) at or below its bottom. A player already inside a box can walk out.
 
 **`move_vertical`:**
@@ -466,8 +469,8 @@ the HUD and minimap.
 - **Support** under the feet: the top of the highest solid plane at or below them, or the
   ground, or a higher solid-model top at or below the feet.
 - **Jump limit**: D jumping is capped at support + 0.5.
-- **Ceiling**: the underside of the lowest solid plane above the feet caps them 0.51 below
-  it, so under the ground story's ceiling at 0.39. Where the slab has a gap, the next solid
+- **Ceiling**: the underside of the lowest solid plane above the feet caps them so the eyes
+  stay 0.01 under it: feet at 0.34 under the ground story's ceiling. Where the slab has a gap, the next solid
   plane caps them instead, so flying (G) goes up through the gap into the story above.
 - **Landing**: moving down onto the support reports `landed`, and `Player::move_vertical`
   switches hovering off.

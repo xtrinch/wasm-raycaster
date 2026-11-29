@@ -820,9 +820,8 @@ pub fn draw_walls_raycast(
     found_models: &mut Vec<u32>, // models in cells the rays reached, each listed once
 ) {
     let stories = world.stories();
-    // Eyes sit half a world unit above the feet; above the top story, or above its walls' tops,
-    // there is no eye story.
-    let eye = position.z + 0.5;
+    // Above the top story, or above its walls' tops, there is no eye story.
+    let eye = position.z + EYE_HEIGHT;
     let eye_story = Some(eye.floor() as usize)
         .filter(|&story| story < stories && eye - (story as f32) < 1.0 - SLAB_THICKNESS);
     let data: Vec<(
@@ -938,6 +937,10 @@ fn slab_at(below: u64, above: u64) -> bool {
 // Slabs are one thin wall thick. The slab at plane k fills the top of the story below it,
 // from k - SLAB_THICKNESS up to k, so floors and roof tops stay at whole heights.
 pub const SLAB_THICKNESS: f32 = 0.1;
+// How far the eyes sit above the feet: a 1.65 m eye height where a world unit is 3 m, so a
+// story's 0.9 ceiling is 2.7 m. The renderers and movement all use it.
+pub const EYE_HEIGHT: f32 = 0.55;
+
 // Walls, doors and windows all stop one slab thickness under their story's top, slab or not:
 // 0.9 of a story, as a sprite height in percent of one story.
 const WALL_HEIGHT_PERCENT: i32 = 90;
@@ -972,8 +975,7 @@ pub fn draw_ceiling_floor_raycast(
     let ray_dir_x_dist = ray_dir_x1 - ray_dir_x0;
     let ray_dir_y_dist = ray_dir_y1 - ray_dir_y0;
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
-    // Eyes sit half a world unit above the player's feet.
-    let eye = 0.5 + position.z;
+    let eye = position.z + EYE_HEIGHT;
     let middle_view_y = height as f32 * 0.5 + position.pitch as f32;
 
     let road_texture_data = Texture {
@@ -1160,9 +1162,10 @@ pub fn translate_coordinate_to_camera(
 
     // Screen pixels per world unit of height at this depth.
     let scale = height as f32 / (transform_y * (aspect_ratio * 2.0));
-    // to control the pitch/jump; the eyes sit 0.5 above the feet, which are this far above the
-    // bottom
-    let bottom = (half_height + position.pitch) as f32 + (position.z + 0.5 - point_z) * scale;
+    // to control the pitch/jump; the eyes sit EYE_HEIGHT above the feet, which are this far
+    // above the bottom
+    let bottom =
+        (half_height + position.pitch) as f32 + (position.z + EYE_HEIGHT - point_z) * scale;
     // since each sprite has a certain height (e.g. 1.1 of the 1 normal height), we multiply by that
     let top = bottom - height_multiplier * scale;
     // Rows whose centres lie between the two. Each edge is rounded once from its exact height,
@@ -1487,7 +1490,7 @@ pub fn draw_meshes(
     }
     let half_width = (width / 2) as f32;
     let middle_view_y = height as f32 * 0.5 + position.pitch as f32;
-    let eye = position.z + 0.5;
+    let eye = position.z + EYE_HEIGHT;
     // Same scale as translate_coordinate_to_camera, so depths compare with walls and sprites.
     let scale = (position.plane_x * position.dir_y - position.dir_x * position.plane_y).abs()
         / position.plane_length;
@@ -1929,8 +1932,8 @@ pub fn move_vertical(
         .filter(|&plane| z < plane as f32 - COLLISION_EPSILON)
         .find_map(|plane| cover(plane).map(|(underside, _)| underside))
     {
-        // Eyes sit 0.5 units above feet; leave a gap below the ceiling.
-        next_z = next_z.min(ceiling - 0.51);
+        // Keep the eyes just below the ceiling.
+        next_z = next_z.min(ceiling - EYE_HEIGHT - 0.01);
     }
     let landed = distance < 0.0 && next_z <= support;
     if !jetpack_active || landed {
@@ -1966,8 +1969,6 @@ fn plane_cover_at(plane: usize, x: f32, y: f32, grid: &[u64], size: usize) -> Op
 
 // How far the player's centre keeps from the sides of walls, windows and solid models.
 const PLAYER_RADIUS: f32 = 0.2;
-// The player's body reaches from the feet up to the eyes, this far above them.
-const EYE_HEIGHT: f32 = 0.5;
 const COLLISION_EPSILON: f32 = 0.000001;
 
 // Walls and windows of one cell in one story as world boxes from the story's floor to their
