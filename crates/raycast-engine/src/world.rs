@@ -23,6 +23,9 @@ pub struct World {
     sprites: HashMap<Cell, CellSprites>, // sprites standing in each cell
     models: HashMap<Cell, Vec<u32>>,     // ids of the models whose footprint touches each cell
     solids: CollisionCells,              // boxes of solid models, by model id
+    // The highest point of anything ever placed: the top story's roof, or a taller sprite or
+    // model. Rays stop once nothing up to this height could still show; it never shrinks.
+    tallest: f32,
 }
 
 impl World {
@@ -39,6 +42,7 @@ impl World {
             sprites: HashMap::new(),
             models: HashMap::new(),
             solids: CollisionCells::new(),
+            tallest: stories as f32,
         }
     }
 
@@ -185,6 +189,7 @@ impl World {
             distance_fixed: 0,
             z: placement.z as f32,
         };
+        self.tallest = self.tallest.max(sprite.z + sprite.height as f32 / 100.0);
         let cell = self.place_sprite(id, sprite);
         self.items.insert(id, Item::Sprite { cell });
         id
@@ -264,6 +269,11 @@ impl World {
 
     pub fn stories(&self) -> usize {
         self.stories
+    }
+
+    // The highest point of anything placed, in world units; see the tallest field.
+    pub fn tallest(&self) -> f32 {
+        self.tallest
     }
 
     // Every story's layer, ground first; story_layer picks one out.
@@ -351,6 +361,7 @@ impl World {
     }
 
     fn register_model(&mut self, id: u32, placed: &PlacedModel) {
+        self.tallest = self.tallest.max(placed.top);
         let [min_x, min_y, max_x, max_y] = placed.footprint;
         for cell in footprint_cells(min_x, min_y, max_x, max_y) {
             self.models.entry(cell).or_default().push(id);

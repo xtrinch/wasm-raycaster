@@ -304,6 +304,7 @@ fn only_models_in_cells_the_rays_reach_are_found() {
         &position,
         &mut column_depth,
         width,
+        width, // a square screen
         20,
         64,
         &world,

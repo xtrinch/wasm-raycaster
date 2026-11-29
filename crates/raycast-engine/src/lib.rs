@@ -1,5 +1,5 @@
 use helpers::{
-    get_bits, get_grid_value, has_bit_set, to_fixed, to_fixed_i64, BlockedHeights, Cell,
+    get_bits, get_grid_value, has_bit_set, to_fixed, to_fixed_i64, Cell, FilledRows, FoundObject,
     ScreenTriangle, SpritePart, Texture, TranslationResult, FIXED_ONE, FIXED_SHIFT,
 };
 pub use helpers::{
@@ -20,8 +20,8 @@ mod world;
 mod world_helpers;
 use geo::{Coord, Distance, Euclidean, Line};
 use line_intersection::LineInterval;
+use std::collections::HashSet;
 use std::f32::consts::PI;
-use std::{collections::HashMap, f32::MAX};
 
 // Draws one frame into img_slice (RGBA, width x height), column_depth (one per column) and
 // depth (one per pixel), and stores each pass's duration in pass_times, timed with now_ms.
@@ -144,6 +144,7 @@ pub fn render(
         &position,
         column_depth,
         width,
+        height,
         range,
         wall_texture_meta.width,
         world,
@@ -187,15 +188,20 @@ pub fn render(
 // Passes timed by render: sky, floors/ceilings/roofs, wall raycast, meshes, sprites.
 pub const RENDER_PASS_COUNT: usize = 5;
 
-// Casts one screen column's ray through every story at once. Returns the depth that hides
-// everything behind it in the column (infinite when walls of some story can show past it),
-// the column data, the cells holding sprites or models with the heights blocked from this
-// column's view when the ray reached them, and the wall, door and window hits.
+// Casts one screen column's ray, from the eye outwards through every story at once, and keeps
+// which of the column's screen rows something solid already fills. The ray visits cells
+// nearest first, so a filled row means whatever filled it is nearer than anything met after:
+// a wall, slab edge or sprite whose rows are all filled is hidden. The ray stops once nothing
+// farther could land on a row still open. Returns the perpendicular depth past which nothing
+// in the column shows (infinite if the ray ran out of range first), the column data, the
+// sprites and models some row of which is still open, and the wall, door, window and slab
+// hits that are not hidden.
 pub fn raycast_column(
     column: i32,
     position: &Position,
     world: &World, // every story's grid layer, and the cells holding sprites or models
     width: i32,
+    height: i32, // screen rows
     range: i8,
     wall_texture_width: i32,
     skip_sprites_and_writes: bool,
@@ -203,15 +209,11 @@ pub fn raycast_column(
 ) -> (
     f32,
     [i32; 7],
-    Vec<(Cell, BlockedHeights)>,
+    SmallVec<[FoundObject; 4]>,
     SmallVec<[Sprite; 4]>,
 ) {
     let (map_data, map_width, stories) = (world.grid(), world.size(), world.stories());
-    // The eye's story's first wall or door hides the rest of that story; the ray continues
-    // through the other stories to find walls visible over, under or beyond it. Above the top
-    // story there is no eye's story.
-    let eye_story = position.eye_story().filter(|&story| story < stories);
-    let mut occupied_cells: Vec<(Cell, BlockedHeights)> = Vec::new();
+    let mut found_objects: SmallVec<[FoundObject; 4]> = SmallVec::new();
     let mut segment_hits: SmallVec<[Sprite; 4]> = SmallVec::new();
 
     // x-coordinate in camera space
@@ -226,8 +228,6 @@ pub fn raycast_column(
     // length of ray from one x or y-side to next x or y-side
     let delta_dist_x = ray_dir_x.abs().recip();
     let delta_dist_y = ray_dir_y.abs().recip();
-
-    let mut perp_wall_dist = 0.0;
 
     // what direction to step in x or y-direction (either +1 or -1)
     let step_x: i8;
@@ -255,34 +255,9 @@ pub fn raycast_column(
         side_dist_y += (map_y as f32 + 1.0 - position.y) * delta_dist_y;
     }
 
-    // Set when a wall or door of the eye's story ends that story's part of the ray.
-    let mut hit = false;
     let mut hit_type: i8 = 1;
     let mut remaining_range: i8 = range;
     let initial_bit_offset = 16;
-    // Stories the ray still looks for walls in. A story is done at the first wall or door that
-    // hides the rest of it: in the eye's story, any. In another story, one no nearer than
-    // where the next story towards the eye was done, so that story's walls cover the gap
-    // above or below it. Each cell takes the eye's story first, then outwards from it.
-    let mut open: SmallVec<[bool; 8]> = SmallVec::from_elem(true, stories);
-    let mut open_stories = stories;
-    let order: SmallVec<[usize; 8]> = match eye_story {
-        Some(eye) => (eye..stories).chain((0..eye).rev()).collect(),
-        None => (0..stories).rev().collect(),
-    };
-    // Euclidean distance of the wall that finished each story.
-    let mut done_at: SmallVec<[f32; 8]> = SmallVec::from_elem(f32::INFINITY, stories);
-    // Whether every cell so far has a slab over and under the eye's story. Behind a wall of
-    // the eye's story, such slabs hide the stories above and below it.
-    let mut covered_above = true;
-    let mut covered_below = true;
-    // Whether the stories above or below the eye's were finished by those slabs.
-    let mut slab_above = false;
-    let mut slab_below = false;
-    // Perpendicular distance to the farthest wall that finished a story.
-    let mut finished_depth: f32 = 0.0;
-    // Whether each plane from 1 up has a slab over the previous cell, to find slab edges.
-    let mut previous_slabs: Option<SmallVec<[bool; 8]>> = None;
     let story_value = |x: i32, y: i32, story: i32| {
         get_grid_value(
             x,
@@ -293,8 +268,41 @@ pub fn raycast_column(
     };
 
     let position_coord = Coord::from([position.x, position.y]);
+    let ray_length = (ray_dir_x * ray_dir_x + ray_dir_y * ray_dir_y).sqrt();
     // Ray parameter for a thousandth of a world unit back towards the eye.
-    let step_back = 0.001 / (ray_dir_x * ray_dir_x + ray_dir_y * ray_dir_y).sqrt();
+    let step_back = 0.001 / ray_length;
+
+    // The screen row where a height lands at ray parameter t (a point at ray_dir * t from the
+    // eye), with the projection draw_sprites uses; the perpendicular depth there is
+    // t * depth_per_t.
+    let aspect_ratio = height as f32 / width as f32;
+    let inv_det = (position.plane_x * position.dir_y - position.dir_x * position.plane_y).abs();
+    let depth_per_t = inv_det * (-position.plane_y * ray_dir_x + position.plane_x * ray_dir_y)
+        / position.plane_length;
+    let horizon = (height / 2 + position.pitch) as f32;
+    let eye = position.eye();
+    let row_at = |z: f32, t: f32| {
+        horizon + (eye - z) * height as f32 / (t * depth_per_t * aspect_ratio * 2.0)
+    };
+    // Anything past ray parameter t lands between the rows of the world's tallest point and of
+    // the ground there, or nearer the horizon: farther things land closer to it, so seen from
+    // above the roofs it can be on screen even when those rows are not. Once all of those
+    // rows are filled, nothing farther can show.
+    let tallest = world.tallest();
+    let nothing_farther_shows = |filled: &FilledRows, t: f32| {
+        filled.all_filled(
+            row_at(tallest, t).min(horizon).floor() as i32,
+            (row_at(0.0, t).max(horizon).ceil() as i32).saturating_add(1),
+        )
+    };
+
+    let mut filled = FilledRows::new(height);
+    // Where the ray entered the current cell, and whether each plane from 1 up had a slab over
+    // the previous cell, to find slab edges.
+    let mut t_enter: f32 = 0.0;
+    let mut previous_slabs: Option<SmallVec<[bool; 8]>> = None;
+    let mut column_depth = f32::INFINITY;
+    let mut any_solid = false;
 
     // local pre-initialized while/for loop variables
     let mut bit_width = 0;
@@ -306,13 +314,11 @@ pub fn raycast_column(
     let mut is_door = false;
     let mut is_window = false;
     let mut is_east = false;
-    let mut local_distance_multiplier = 0.0;
     let mut local_side = 0;
     let mut local_intersection_coord: Coord<f32> = Coord::zero();
     // from east or west side
     // offset is defined from the east or north
     let mut offset: f32;
-    let mut distance_offset: f32;
     let mut ray_dirs: [f32; 2];
     let mut sides: [i32; 2];
     let mut new_map_start_x;
@@ -327,7 +333,7 @@ pub fn raycast_column(
         end: (position.x + ray_dir_x, position.y + ray_dir_y).into(),
     });
 
-    while open_stories > 0 && remaining_range >= 0 {
+    'cells: while remaining_range >= 0 {
         // This cell in every story, ground first, and whether each plane from 1 up has a slab.
         let values: SmallVec<[u64; 8]> = (0..stories)
             .map(|story| story_value(map_x, map_y, story as i32))
@@ -335,69 +341,55 @@ pub fn raycast_column(
         let slabs: SmallVec<[bool; 8]> = (1..=stories)
             .map(|plane| slab_at(values[plane - 1], values.get(plane).copied().unwrap_or(0)))
             .collect();
-        // The heights (z) at which the walls and slabs this ray has already passed block its
-        // view of this cell and everything farther: once the eye's story is done, the run of
-        // finished stories around it, or everything a slab finished.
-        let blocked = match eye_story.filter(|_| hit) {
-            None => BlockedHeights::NONE,
-            Some(eye) => {
-                let mut low = eye;
-                while low > 0 && !open[low - 1] {
-                    low -= 1;
-                }
-                let mut high = eye + 1;
-                while high < stories && !open[high] {
-                    high += 1;
-                }
-                BlockedHeights {
-                    bottom: if slab_below {
-                        f32::NEG_INFINITY
-                    } else {
-                        low as f32
-                    },
-                    top: if slab_above {
-                        f32::INFINITY
-                    } else {
-                        high as f32
-                    },
+        // Where the ray leaves this cell; the near edge is never at the eye itself.
+        let t_exit = side_dist_x.min(side_dist_y);
+        let t_near = t_enter.max(1e-4);
+
+        // Sprites and models here show unless every row they could land on was filled before
+        // the ray entered the cell, by nearer cells. Anywhere in the cell, an object lands
+        // between its rows at the cell's near and far edges.
+        // TODO: check more smartly
+        if !skip_sprites_and_writes && column % 5 == 0 && world.occupied(&(map_x, map_y)) {
+            let cell = (map_x, map_y);
+            let shows = |bottom: f32, top: f32| {
+                let (first, end) = rows_between(
+                    row_at(top, t_near).min(row_at(top, t_exit)),
+                    row_at(bottom, t_near).max(row_at(bottom, t_exit)),
+                );
+                !filled.all_filled(first, end)
+            };
+            for (index, sprite) in world.sprites_at(&cell).iter().enumerate() {
+                if shows(sprite.z, sprite.z + sprite.height as f32 / 100.0) {
+                    found_objects.push(FoundObject::Sprite(cell, index));
                 }
             }
-        };
-        if let Some(eye) = eye_story.filter(|_| !hit) {
-            if eye + 1 < stories {
-                covered_above &= slabs[eye];
-            }
-            if eye > 0 {
-                covered_below &= slabs[eye - 1];
+            for &model in world.models_at(&cell) {
+                if world
+                    .model_heights(model)
+                    .is_some_and(|(bottom, top)| shows(bottom, top))
+                {
+                    found_objects.push(FoundObject::Model(model));
+                }
             }
         }
-        // While every cell so far has a slab over the eye's story, the stories above it are out
-        // of sight; likewise below.
-        let (above, below) = (covered_above, covered_below);
-        let out_of_sight = move |story: usize, hit: bool| {
-            eye_story.is_some_and(|eye| !hit && ((story > eye && above) || (story < eye && below)))
-        };
+
+        // This cell's walls, doors, windows, wall bands and slab edges, each with the ray
+        // parameter where the ray meets it and whether it is solid.
+        let mut cell_hits: SmallVec<[(f32, bool, Sprite); 8]> = SmallVec::new();
 
         // Entering a cell whose slab the last cell lacked, the ray meets the slab's edge: a face
         // one slab thick on the cell's side, at the top of the story below the plane.
-        let mut edges: SmallVec<[(usize, Sprite); 2]> = SmallVec::new();
         if let Some(previous) = previous_slabs
             .as_ref()
-            .filter(|previous| !skip_sprites_and_writes && **previous != slabs)
+            .filter(|previous| **previous != slabs)
         {
             for plane in 1..=stories {
-                let story = plane - 1;
-                if !slabs[story] || previous[story] || !open[story] || out_of_sight(story, hit) {
+                if !slabs[plane - 1] || previous[plane - 1] {
                     continue;
                 }
-                let along = if side == 0 {
-                    side_dist_x - delta_dist_x
-                } else {
-                    side_dist_y - delta_dist_y
-                };
                 let (x, y) = (
-                    position.x + ray_dir_x * along,
-                    position.y + ray_dir_y * along,
+                    position.x + ray_dir_x * t_enter,
+                    position.y + ray_dir_y * t_enter,
                 );
                 let edge = Sprite {
                     x,
@@ -413,25 +405,25 @@ pub fn raycast_column(
                     fract: if side == 0 { y.fract() } else { x.fract() },
                     z: plane as f32 - SLAB_THICKNESS,
                 };
-                edges.push((story, edge));
+                cell_hits.push((t_enter, true, edge));
             }
         }
 
-        // The nearest wall or door of each story in this cell, kept only when it has slab edges.
-        let mut nearest_wall: Option<SmallVec<[f32; 8]>> =
-            (!edges.is_empty()).then(|| SmallVec::from_elem(MAX, stories));
-
-        for &story in &order {
-            if !open[story] || out_of_sight(story, hit) {
-                continue;
-            }
+        for story in 0..stories {
             let value: u64 = values[story];
-            // Outside the eye's story, walls show over or under nearer ones, so keep going.
-            let see_past_walls = eye_story != Some(story);
-            let mut story_hit = false;
-            let mut distance_multiplier = 0.0; // how much to move back/forward the distance due to internal offsets
-            let mut distance = MAX;
             let num_walls = get_bits(value, 12);
+            // A story whose whole height lands only on filled rows, anywhere between the cell's
+            // near and far edges, has nothing here that could show; skip its walls.
+            if num_walls > 0 {
+                let (bottom, top) = (story as f32, story as f32 + 1.0);
+                let (first, end) = rows_between(
+                    row_at(top, t_near).min(row_at(top, t_exit)),
+                    row_at(bottom, t_near).max(row_at(bottom, t_exit)),
+                );
+                if filled.all_filled(first, end) {
+                    continue;
+                }
+            }
 
             // if wall bit is set
             if num_walls > 0 {
@@ -486,10 +478,8 @@ pub fn raycast_column(
                     if ray_dirs[0] <= 0.0 {
                         offset = offset1 + thickness;
                         // from east side
-                        distance_offset = offset;
                     } else {
                         offset = offset1;
-                        distance_offset = 1.0 - offset;
                     }
 
                     // find the intersection of a line segment and an infinite line
@@ -518,9 +508,6 @@ pub fn raycast_column(
                     if let Some(coord) = intersection {
                         local_intersection_coord = coord;
                         local_hit = true;
-
-                        // move it back for the amount it should move back (assign to both even though only 1 will be used, x for east/west and y for north/south)
-                        local_distance_multiplier = 1.0 - (distance_offset);
 
                         local_side = sides[0];
 
@@ -571,202 +558,200 @@ pub fn raycast_column(
                             // no texture x snehaningans from the sides
                             local_width = 1.0;
                             local_offset = 0.0;
-
-                            if ray_dirs[1] < 0.0 {
-                                // move it back for the amount it should move back due to depth
-                                // && move it forward for the amount it should move forward due to secondary offset
-                                // if we're looking at it from the shortened side
-                                local_distance_multiplier = 1.0 - depth - offset_secondary;
-                            } else {
-                                // move it back for the amount it should move back due to secondary offset
-                                local_distance_multiplier = offset_secondary;
-                            }
                         }
                     }
                     if local_hit {
                         // take the shortest of the two paths
                         let local_distance =
                             Euclidean.distance(local_intersection_coord, position_coord);
-                        // Outside the eye's story, farther segments in this cell can still be visible.
-                        if local_distance < distance || see_past_walls {
-                            // we'll only use this data if we're stopping at a window or it's not a window
-                            if (!is_window || stop_at_window) && local_distance < distance {
-                                distance = local_distance;
-                                side = local_side;
-                                story_hit = true;
-                                distance_multiplier = local_distance_multiplier;
-                            }
-                            // switch which side we were raycasting from to take the fract part to know where the texture was hit
-                            let mut fract: f32;
-                            if local_side == 1 {
-                                fract = local_intersection_coord.x.fract();
-                            } else {
-                                fract = local_intersection_coord.y.fract();
-                            }
-
-                            let texture_type;
-
-                            // has door bit set
-                            if is_door {
-                                hit_type = 0x2 as i8;
-                                texture_type = TextureType::DOOR as i32;
-                                // since we'd like the texture to match the width
-                                fract -= local_offset;
-                                fract /= local_width;
-                            } else if is_window {
-                                hit_type = 0x3 as i8;
-                                texture_type = TextureType::WINDOW as i32;
-                                // since we'd like the texture to match the width
-                                fract -= local_offset;
-                                fract /= local_width;
-                            } else {
-                                hit_type = 1;
-                                texture_type = TextureType::WALL as i32;
-                            }
-
-                            // add to visible sprites
-                            if !skip_sprites_and_writes {
-                                let slab_in = |cell: (i32, i32)| {
-                                    if cell == (map_x, map_y) {
-                                        slabs[story]
-                                    } else {
-                                        slab_at(
-                                            story_value(cell.0, cell.1, story as i32),
-                                            story_value(cell.0, cell.1, story as i32 + 1),
-                                        )
-                                    }
-                                };
-                                // Whether a slab touches the wall: over its own cell, or over
-                                // any cell it borders, across its thickness or at its ends.
-                                let (across, along) = (
-                                    [offset1, offset1 + thickness],
-                                    [offset_secondary, offset_secondary + depth],
-                                );
-                                let ([x0, x1], [y0, y1]) = if is_east {
-                                    (across, along)
-                                } else {
-                                    (along, across)
-                                };
-                                let touches_slab = slab_in((map_x, map_y))
-                                    || (x0 <= 0.001 && slab_in((map_x - 1, map_y)))
-                                    || (x1 >= 0.999 && slab_in((map_x + 1, map_y)))
-                                    || (y0 <= 0.001 && slab_in((map_x, map_y - 1)))
-                                    || (y1 >= 0.999 && slab_in((map_x, map_y + 1)));
-                                let wall = Sprite {
-                                    x: local_intersection_coord.x,
-                                    y: local_intersection_coord.y,
-                                    angle: 0,
-                                    // Every wall, door and window ends one slab thickness under
-                                    // its story's top.
-                                    height: WALL_HEIGHT_PERCENT,
-                                    r#type: texture_type as i32,
-                                    column: column as u32,
-                                    distance: local_distance,
-                                    distance_fixed: 0,
-                                    dx: 0.,
-                                    dy: 0.,
-                                    fract,
-                                    z: story as f32,
-                                };
-                                // Seen from open air, a slab touching the wall shows its edge
-                                // above it as a band.
-                                let front = (
-                                    (local_intersection_coord.x - ray_dir_x * step_back).floor()
-                                        as i32,
-                                    (local_intersection_coord.y - ray_dir_y * step_back).floor()
-                                        as i32,
-                                );
-                                if touches_slab && !slab_in(front) {
-                                    segment_hits.push(Sprite {
-                                        height: (SLAB_THICKNESS * 100.0).round() as i32,
-                                        r#type: TextureType::ROOF as i32,
-                                        z: story as f32 + 1.0 - SLAB_THICKNESS,
-                                        ..wall.clone()
-                                    });
-                                }
-                                segment_hits.push(wall);
-                            }
+                        // switch which side we were raycasting from to take the fract part to know where the texture was hit
+                        let mut fract: f32;
+                        if local_side == 1 {
+                            fract = local_intersection_coord.x.fract();
+                        } else {
+                            fract = local_intersection_coord.y.fract();
                         }
+
+                        let texture_type;
+
+                        // has door bit set
+                        if is_door {
+                            hit_type = 0x2 as i8;
+                            texture_type = TextureType::DOOR as i32;
+                            // since we'd like the texture to match the width
+                            fract -= local_offset;
+                            fract /= local_width;
+                        } else if is_window {
+                            hit_type = 0x3 as i8;
+                            texture_type = TextureType::WINDOW as i32;
+                            // since we'd like the texture to match the width
+                            fract -= local_offset;
+                            fract /= local_width;
+                        } else {
+                            hit_type = 1;
+                            texture_type = TextureType::WALL as i32;
+                        }
+
+                        let slab_in = |cell: (i32, i32)| {
+                            if cell == (map_x, map_y) {
+                                slabs[story]
+                            } else {
+                                slab_at(
+                                    story_value(cell.0, cell.1, story as i32),
+                                    story_value(cell.0, cell.1, story as i32 + 1),
+                                )
+                            }
+                        };
+                        // Whether a slab touches the wall: over its own cell, or over
+                        // any cell it borders, across its thickness or at its ends.
+                        let (across, along) = (
+                            [offset1, offset1 + thickness],
+                            [offset_secondary, offset_secondary + depth],
+                        );
+                        let ([x0, x1], [y0, y1]) = if is_east {
+                            (across, along)
+                        } else {
+                            (along, across)
+                        };
+                        let touches_slab = slab_in((map_x, map_y))
+                            || (x0 <= 0.001 && slab_in((map_x - 1, map_y)))
+                            || (x1 >= 0.999 && slab_in((map_x + 1, map_y)))
+                            || (y0 <= 0.001 && slab_in((map_x, map_y - 1)))
+                            || (y1 >= 0.999 && slab_in((map_x, map_y + 1)));
+                        let wall = Sprite {
+                            x: local_intersection_coord.x,
+                            y: local_intersection_coord.y,
+                            angle: 0,
+                            // Every wall, door and window ends one slab thickness under
+                            // its story's top.
+                            height: WALL_HEIGHT_PERCENT,
+                            r#type: texture_type as i32,
+                            column: column as u32,
+                            distance: local_distance,
+                            distance_fixed: 0,
+                            dx: 0.,
+                            dy: 0.,
+                            fract,
+                            z: story as f32,
+                        };
+                        let t = local_distance / ray_length;
+                        // Seen from open air, a slab touching the wall shows its edge
+                        // above it as a band.
+                        let front = (
+                            (local_intersection_coord.x - ray_dir_x * step_back).floor() as i32,
+                            (local_intersection_coord.y - ray_dir_y * step_back).floor() as i32,
+                        );
+                        if touches_slab && !slab_in(front) {
+                            let band = Sprite {
+                                height: (SLAB_THICKNESS * 100.0).round() as i32,
+                                r#type: TextureType::ROOF as i32,
+                                z: story as f32 + 1.0 - SLAB_THICKNESS,
+                                ..wall.clone()
+                            };
+                            cell_hits.push((t, true, band));
+                        }
+                        // Glass hides nothing behind it.
+                        cell_hits.push((t, !is_window || stop_at_window, wall));
                     }
                 }
             }
 
             // handle thick wall
             if value == 1 {
-                story_hit = true;
-            }
-            if let Some(nearest_wall) = nearest_wall.as_mut() {
-                nearest_wall[story] = if value == 1 { 0.0 } else { distance };
-            }
-
-            // The next story towards the eye; above every story, the one above this one.
-            let inner = match eye_story {
-                Some(eye) if story > eye => Some(story - 1),
-                Some(eye) if story < eye => Some(story + 1),
-                Some(_) => None,
-                None => Some(story + 1).filter(|&above| above < stories),
-            };
-            let finishes = story_hit
-                && (!see_past_walls
-                    || inner.is_some_and(|inner| !open[inner] && done_at[inner] <= distance));
-            if finishes {
-                // The distance to this wall, moved back or forward by the slot's offset in the cell.
-                let (side_dist, delta_dist) = if side == 0 {
-                    (side_dist_x, delta_dist_x)
-                } else {
-                    (side_dist_y, delta_dist_y)
-                };
-                finished_depth = finished_depth.max(
-                    (side_dist + delta_dist * distance_multiplier - delta_dist)
-                        * position.plane_length,
+                // A legacy full-cell block fills its story's rows from the cell's near edge.
+                let (top, bottom) = rows_between(
+                    row_at(story as f32 + 1.0 - SLAB_THICKNESS, t_near),
+                    row_at(story as f32, t_near),
                 );
-                open[story] = false;
-                open_stories -= 1;
-                done_at[story] = distance;
-            }
-            if finishes && !see_past_walls {
-                hit = true;
-                // Slabs all the way to this wall hide the stories past it above or below.
-                slab_above = covered_above && story + 1 < stories;
-                slab_below = covered_below && story > 0;
-                for other in 0..stories {
-                    let hidden =
-                        (other > story && covered_above) || (other < story && covered_below);
-                    if open[other] && hidden {
-                        open[other] = false;
-                        open_stories -= 1;
-                        done_at[other] = 0.0;
-                    }
-                }
+                filled.fill(top, bottom);
             }
         }
 
-        // A wall or door of the same story flush with a slab edge, or in front of it, hides it.
-        if let Some(nearest_wall) = nearest_wall {
-            segment_hits.extend(
-                edges
-                    .into_iter()
-                    .filter(|(story, edge)| edge.distance < nearest_wall[*story] - 0.001)
-                    .map(|(_, edge)| edge),
+        // Nearest first. Between two things met in the cell, its slabs are nearer than the second.
+        cell_hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let fill_slabs = |filled: &mut FilledRows, from: f32, to: f32| {
+            for plane in 1..=stories {
+                if !slabs[plane - 1] {
+                    continue;
+                }
+                // The top seen from above, the underside from below; from inside, neither.
+                let top = plane as f32;
+                let underside = top - SLAB_THICKNESS;
+                let z = if eye > top {
+                    top
+                } else if eye < underside {
+                    underside
+                } else {
+                    continue;
+                };
+                let (near, far) = (row_at(z, from.max(1e-4)), row_at(z, to));
+                let (first, end) = rows_between(near.min(far), near.max(far));
+                // The floor pass samples pixel centres half a column over, so where the slab
+                // begins or ends at this cell's edge, leave the row at that end open.
+                let previous_lacks = previous_slabs
+                    .as_ref()
+                    .is_some_and(|previous| !previous[plane - 1]);
+                let (first, end) = match (from == t_enter && previous_lacks, eye > top) {
+                    (true, true) => (first, end.saturating_sub(1)),
+                    (true, false) => (first.saturating_add(1), end),
+                    _ => (first, end),
+                };
+                filled.fill(first, end);
+            }
+        };
+        let mut t_from = t_enter;
+        for (t, solid, hit) in cell_hits {
+            fill_slabs(&mut filled, t_from, t);
+            t_from = t;
+            let projection = translate_coordinate_to_camera(
+                position,
+                hit.x - position.x,
+                hit.y - position.y,
+                hit.z,
+                hit.height as f32 / 100.0,
+                width,
+                height,
+                aspect_ratio,
+                inv_det,
             );
+            let (first, end) = (
+                projection.screen_y_ceiling,
+                projection
+                    .screen_y_ceiling
+                    .saturating_add(projection.full_height),
+            );
+            // Behind the eye, too close or under a row tall, draw_sprites would drop it; and
+            // with every row it lands on filled, it is hidden.
+            if projection.distance <= 0.02
+                || projection.full_height <= 0
+                || filled.all_filled(first, end)
+            {
+                continue;
+            }
+            if solid {
+                filled.fill(first, end);
+                any_solid = true;
+            }
+            if !skip_sprites_and_writes {
+                segment_hits.push(hit);
+            }
+            if solid && nothing_farther_shows(&filled, t) {
+                column_depth = projection.distance;
+                break 'cells;
+            }
+        }
+        // The slabs from the last thing met to where the ray leaves the cell. Where the next
+        // cell lacks a slab, its far end is that slab's edge, filled when the ray gets there.
+        fill_slabs(&mut filled, t_from, t_exit);
+        if nothing_farther_shows(&filled, t_exit) {
+            column_depth = t_exit * depth_per_t;
+            break;
         }
         previous_slabs = Some(slabs);
 
-        // only add coord if sprites or models exist in it;
-        // TODO: check more smartly
-        if !skip_sprites_and_writes && column % 5 == 0 {
-            if world.occupied(&(map_x, map_y)) {
-                let _ = occupied_cells.push(((map_x, map_y), blocked));
-            }
-        }
-
-        // don't do any more coordinate increments once no story is left to look in
-        if open_stories == 0 {
-            break;
-        }
-
         // jump to next map square, either in x-direction, or in y-direction;
         // post-increment so we don't miss out on content in the immediate coordinate we're standing in
+        t_enter = t_exit;
         if side_dist_x < side_dist_y {
             side_dist_x += delta_dist_x;
             map_x += step_x as i32;
@@ -780,33 +765,9 @@ pub fn raycast_column(
         remaining_range -= 1;
     }
 
-    // Calculate distance of perpendicular ray (Euclidean distance would give fisheye effect!)
-    if side == 0 {
-        perp_wall_dist += side_dist_x - delta_dist_x;
-    } else {
-        perp_wall_dist += side_dist_y - delta_dist_y;
-    }
+    let col_data = [0, column, 0, 0, 0, any_solid as i32, hit_type as i32];
 
-    perp_wall_dist = perp_wall_dist * position.plane_length;
-    if open_stories == 0 {
-        // Past the farthest finishing wall, every story is hidden.
-        perp_wall_dist = finished_depth;
-    } else if hit {
-        // Walls of other stories can still show past the eye's story's wall.
-        perp_wall_dist = f32::INFINITY;
-    } else if eye_story.is_none() {
-        // Above every story, per-pixel roof depth replaces whole-column wall occlusion.
-        perp_wall_dist = f32::INFINITY;
-    }
-
-    let col_data = [0, column, 0, 0, 0, hit as i32, hit_type as i32];
-
-    (
-        perp_wall_dist,
-        col_data,
-        occupied_cells.to_vec(),
-        segment_hits,
-    )
+    (column_depth, col_data, found_objects, segment_hits)
 }
 
 #[inline(never)]
@@ -814,6 +775,7 @@ pub fn draw_walls_raycast(
     position: &Position,
     column_depth: &mut [f32],
     width: i32,
+    height: i32, // screen rows
     range: i8,
     wall_texture_width: i32,
     world: &World, // grid, sprites and models
@@ -823,52 +785,38 @@ pub fn draw_walls_raycast(
     let data: Vec<(
         f32,
         [i32; 7],
-        Vec<(Cell, BlockedHeights)>,
+        SmallVec<[FoundObject; 4]>,
         SmallVec<[Sprite; 4]>,
     )> = (0..width)
         .into_par_iter()
         .map(|column| {
-            let (perp_wall_dist, col_data, occupied_cells, segment_hits) = raycast_column(
+            raycast_column(
                 column,
                 position,
                 world,
                 width,
+                height,
                 range,
                 wall_texture_width,
                 false,
                 false,
-            );
-
-            (perp_wall_dist, col_data, occupied_cells, segment_hits)
+            )
         })
         .collect();
 
-    // Each reached cell with the heights (z) blocked along every ray that reached it: a height
-    // stays blocked only if it is blocked along all of them.
-    let mut reached_cells: HashMap<Cell, BlockedHeights> = HashMap::new();
-    for (_, _, occupied_cells, _) in &data {
-        for &(cell, blocked) in occupied_cells {
-            let all = reached_cells.entry(cell).or_insert(BlockedHeights::ALL);
-            all.bottom = all.bottom.max(blocked.bottom);
-            all.top = all.top.min(blocked.top);
+    // Sprites and models some ray found not hidden, each once.
+    let mut seen_sprites: HashSet<(Cell, usize)> = HashSet::new();
+    for (_, _, found_objects, _) in &data {
+        for found in found_objects {
+            match *found {
+                FoundObject::Sprite(cell, index) => {
+                    if seen_sprites.insert((cell, index)) {
+                        found_sprites.push(world.sprites_at(&cell)[index].clone());
+                    }
+                }
+                FoundObject::Model(model) => found_models.push(model),
+            }
         }
-    }
-
-    for (cell, blocked) in &reached_cells {
-        // Only what reaches out of the blocked heights can show.
-        let shows = |bottom: f32, top: f32| bottom < blocked.bottom || top > blocked.top;
-        found_sprites.extend(
-            world
-                .sprites_at(cell)
-                .iter()
-                .filter(|sprite| shows(sprite.z, sprite.z + sprite.height as f32 / 100.0))
-                .cloned(),
-        );
-        found_models.extend(world.models_at(cell).iter().filter(|&&model| {
-            world
-                .model_heights(model)
-                .is_some_and(|(bottom, top)| shows(bottom, top))
-        }));
     }
     // A model covering several reached cells is drawn once.
     found_models.sort_unstable();
@@ -886,6 +834,12 @@ pub fn draw_walls_raycast(
         column_depth[idx] = *perp_wall_dist;
         found_sprites.extend((*segment_hits).clone());
     }
+}
+
+// Screen rows whose centres lie from top (included) to bottom (excluded), as first row and
+// end row.
+fn rows_between(top: f32, bottom: f32) -> (i32, i32) {
+    ((top - 0.5).ceil() as i32, (bottom - 0.5).ceil() as i32)
 }
 
 // Check the shared wall-bottom/top footprint using cell-local coordinates.
@@ -941,14 +895,6 @@ impl Position {
     // Height of the eyes in world units.
     pub fn eye(&self) -> f32 {
         self.z + EYE_HEIGHT
-    }
-
-    // The story the eyes are in, whose walls hide the rest of it; None while the eyes are above
-    // that story's walls' tops, where its walls hide nothing behind them.
-    pub fn eye_story(&self) -> Option<usize> {
-        let eye = self.eye();
-        let story = eye.floor().max(0.0);
-        (eye - story < 1.0 - SLAB_THICKNESS).then_some(story as usize)
     }
 }
 
@@ -1186,7 +1132,8 @@ pub fn translate_coordinate_to_camera(
         screen_x,
         screen_y_ceiling: top_row.min(height),
         distance: transform_y, // this is the perpendicular, not euclidian distance (!)
-        full_height: bottom_row - top_row,
+        // Rows can be huge for points almost beside the eye; draw_sprites drops those.
+        full_height: bottom_row.saturating_sub(top_row),
     }
 }
 
@@ -1239,8 +1186,10 @@ pub fn draw_sprites(
             }
             // Only inspect rows where the sprite actually reaches the screen.
             let visible_start = projection.screen_y_ceiling.max(0) as usize;
-            let visible_end =
-                (projection.screen_y_ceiling + projection.full_height).clamp(0, height) as usize;
+            let visible_end = (projection
+                .screen_y_ceiling
+                .saturating_add(projection.full_height))
+            .clamp(0, height) as usize;
             if visible_start >= visible_end {
                 return None;
             }
