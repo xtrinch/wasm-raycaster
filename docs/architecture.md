@@ -106,10 +106,10 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
   `player.ts` brings it back to 0 at 100 px/s through `Player::level_pitch`.
 - **Depth** in every buffer is perpendicular distance along the view direction, not
   Euclidean distance. See [section 7](#7-depth-and-compositing).
-- **No wall height in the grid.** A wall, door or window with a slab on either side of it
-  (over its own cell, or over the cell it borders across its thickness) reaches from its
-  story's floor to the slab's underside, 0.9 tall, seen from either side. Without a slab on
-  either side it is the full story. Its texture spans that height, so frames are never cut
+- **No wall height in the grid.** A wall, door or window touched by a slab (over its own
+  cell, or over any cell it borders, across its thickness or at its ends) reaches from its
+  story's floor to the slab's underside, 0.9 tall, seen from either side. A wall no slab
+  touches is the full story. Its texture spans that height, so frames are never cut
   off by a ceiling.
 
 ## 3. Startup and the frame loop
@@ -282,18 +282,18 @@ steps, set in `Camera`. It is a step count, not a distance.
   plane, and is not emitted once that story is done or out of sight, nor when a wall or door
   of that story in the same cell is as near or nearer, since that wall brings its own band.
   Edges never finish a story.
-- **Slab bands over walls.** A wall hit with a slab on either side is 0.9 tall. Seen from
+- **Slab bands over walls.** A wall hit that a slab touches is 0.9 tall. Seen from
   open air (the cell just in front of the hit has no slab), the slab's edge shows above it as
   a band: a second hit at the same point, `SLAB_THICKNESS` tall, with the roof texture. From
-  under the slab the ceiling meets the wall instead. Without a slab on either side the wall
-  is the full story.
+  under the slab the ceiling meets the wall instead. A wall no slab touches is the full
+  story.
 - **Cells with segments.** Each slot is intersected as a thin box: its front face, and if
   that misses, the side face across its thickness. The intersection uses `geo` lines and
   `LineInterval::relate`. Doors and windows stretch their texture coordinate over their own
   length.
 - **Hits** go into the column's `segment_hits` as one-pixel-wide `Sprite`s, each carrying its
   texture type (wall, door or window), the hit `fract`, the Euclidean distance, its story's
-  floor height as `z` and its height: 0.9 with a slab on either side, else 1. A hit is pushed when it is nearer than the nearest wall or door found
+  floor height as `z` and its height: 0.9 where a slab touches the wall, else 1. A hit is pushed when it is nearer than the nearest wall or door found
   so far in its cell, and always outside the eye's story. Windows never become the nearest wall, so every
   window hit is pushed. Slots are tested in slot order, so a farther slot tested first is
   pushed too; the painter's sort draws the nearer one over it.

@@ -635,17 +635,23 @@ pub fn raycast_column(
                                         )
                                     }
                                 };
-                                // A wall with a slab on either side ends at the slab's underside,
-                                // seen from either side: the slab over its own cell, or over the
-                                // cell it borders across its thickness.
-                                let (low_side, high_side) = if is_east {
-                                    ((map_x - 1, map_y), (map_x + 1, map_y))
+                                // A wall touched by a slab ends at the slab's underside, seen
+                                // from either side: the slab over its own cell, or over any cell
+                                // it borders, across its thickness or at its ends.
+                                let (across, along) = (
+                                    [offset1, offset1 + thickness],
+                                    [offset_secondary, offset_secondary + depth],
+                                );
+                                let ([x0, x1], [y0, y1]) = if is_east {
+                                    (across, along)
                                 } else {
-                                    ((map_x, map_y - 1), (map_x, map_y + 1))
+                                    (along, across)
                                 };
                                 let under_slab = slab_in((map_x, map_y))
-                                    || (offset1 <= 0.001 && slab_in(low_side))
-                                    || (offset1 + thickness >= 0.999 && slab_in(high_side));
+                                    || (x0 <= 0.001 && slab_in((map_x - 1, map_y)))
+                                    || (x1 >= 0.999 && slab_in((map_x + 1, map_y)))
+                                    || (y0 <= 0.001 && slab_in((map_x, map_y - 1)))
+                                    || (y1 >= 0.999 && slab_in((map_x, map_y + 1)));
                                 let wall = Sprite {
                                     x: local_intersection_coord.x,
                                     y: local_intersection_coord.y,

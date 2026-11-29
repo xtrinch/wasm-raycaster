@@ -380,3 +380,39 @@ fn the_players_story_is_where_the_feet_are() {
     // Above the top story, the top story.
     assert_eq!(player_at(1.5, 1.5, 3.5).story(&world), 1);
 }
+
+#[test]
+fn a_wall_end_past_a_slab_ends_at_its_underside_like_the_rest_of_the_wall() {
+    // A roofed room over x 0 to 3, open air beyond, and a wall along y = 2 from x 0 to 3.1:
+    // its last tenth sticks out into the open-air cell (3, 2), touching the room's slab
+    // only at its end, like the wall stub beside the level's north-east door.
+    let world = build(
+        6,
+        1,
+        &[
+            area(0, 0, 6, 6, true, false, 0),
+            area(0, 0, 3, 6, true, true, 0),
+            wall(0.0, 2.0, 3.1, 0),
+        ],
+    );
+    // An even width, so the middle column looks exactly north at the stub's south face.
+    let width = 40;
+    let position = player_at(3.05, 4.5, 0.0).position();
+    let (_, _, _, hits) = raycast_column(
+        width / 2,
+        &position,
+        &world,
+        width,
+        40,
+        64,
+        false,
+        false,
+        Some(0),
+    );
+    let stub: Vec<i32> = hits
+        .iter()
+        .filter(|hit| hit.r#type == TextureType::WALL as i32)
+        .map(|hit| hit.height)
+        .collect();
+    assert_eq!(stub, vec![90]);
+}
