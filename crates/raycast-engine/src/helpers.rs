@@ -186,8 +186,8 @@ pub struct Player {
     pub(crate) plane_x: f32,
     pub(crate) plane_y: f32,
     pub(crate) pitch: f32,           // Screen pixels; positive looks up.
-    pub(crate) plane_y_initial: f32, // Camera plane length at the start.
-    // Hovering after G/H; landing switches gravity back on.
+    pub(crate) plane_y_initial: f32, // basically direction vector length; TODO
+    // Stay hovering after G/H is released; landing switches gravity back on.
     pub(crate) jetpack_active: bool,
 }
 

@@ -7,14 +7,14 @@ import { GridMap } from "./gridMap";
 
 // A copy of the player's state for the HUD and minimap; Rust's player owns the real one.
 export interface Position {
-  x: number;
-  y: number;
+  x: number; // pos x of player
+  y: number; // pos y of player
   z: number; // Feet height in world units; ground is 0, wall tops are 1.
-  dir_x: number; // view direction
-  dir_y: number;
-  plane_x: number; // camera plane, perpendicular to the direction
-  plane_y: number;
-  pitch: number; // screen pixels; positive looks up
+  dir_x: number; // x component of direction vector
+  dir_y: number; // y component of direction vector
+  plane_x: number; // x component of camera plane
+  plane_y: number; // y component of camera plane
+  pitch: number;
 }
 
 export class Player {
@@ -75,20 +75,18 @@ export class Player {
   };
 
   public update = (controls: ControlStates, map: GridMap, frameTime: number) => {
-    // The arrows turn at 0.8π rad/s.
+    // The arrows turn at 0.8π rad/s. Positive angles (radians) turn left.
     if (controls.left) this.wasmPlayer.rotate(0.8 * Math.PI * frameTime);
     else if (controls.right) this.wasmPlayer.rotate(-0.8 * Math.PI * frameTime);
 
-    // Walking covers 3 world units per second; Rust stops it at walls, windows and solid models.
+    // Rust stops the move at walls, windows and solid models.
     if (controls.forward) this.wasmPlayer.walk(3 * frameTime, map.world);
     else if (controls.backward) this.wasmPlayer.walk(-3 * frameTime, map.world);
 
     this.updateHeight(controls, map.world, frameTime);
 
-    // A/S pitch the view at 400 px/s.
-    if (controls.lookDown) this.wasmPlayer.look(-Math.floor(400 * frameTime));
-    else if (controls.lookUp) this.wasmPlayer.look(400 * frameTime);
-    // The view drifts back to level at 100 px/s.
+    if (controls.lookDown) this.wasmPlayer.look(-Math.floor(400 * frameTime)); // look down
+    else if (controls.lookUp) this.wasmPlayer.look(400 * frameTime); // look up
     this.wasmPlayer.levelPitch(100 * frameTime);
 
     this.position = this.readPosition();
