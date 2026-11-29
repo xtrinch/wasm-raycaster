@@ -17,7 +17,7 @@ fn camera() -> Position {
         plane_y: 0.0,
         pitch: 0,
         z: 0.0,
-        plane_y_initial: 1.1,
+        plane_length: 1.1,
     }
 }
 

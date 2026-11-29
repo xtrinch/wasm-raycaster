@@ -167,7 +167,7 @@ Every depth in the buffer is distance **along the view direction**, not straight
 distance, on the same scale `translate_coordinate_to_camera` uses for sprites:
 
 ```
-scale    = |plane_x * dir_y - dir_x * plane_y| / plane_y_initial
+scale    = |plane_x * dir_y - dir_x * plane_y| / plane_length
 sideways = scale * ( dir_y   * dx - dir_x   * dy)      dx, dy: point minus player position
 depth    = scale * (-plane_y * dx + plane_x * dy)
 ```

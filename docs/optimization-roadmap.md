@@ -182,7 +182,7 @@ The goal is to publish the raycaster as `raycast-engine` (free on crates.io as o
    - Drop the unused `#![feature]`s from the engine.
    - `TextureType` is defined in both crates for now, with a test that the values match.
 3. **API cleanup.** Textures supplied by the caller instead of `TextureType` and the
-   texture `HashMap`s; a `Camera` type instead of `Position` and `plane_y_initial`; output
+   texture `HashMap`s; a `Camera` type instead of `Position` and `plane_length`; output
    to a frame of colour and depth slices; scratch buffers allocated once in a renderer
    object.
 4. **Publish.** A README with screenshots, a native example that writes a PNG, a minimal

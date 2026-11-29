@@ -3,7 +3,7 @@ use helpers::{
     Texture, TranslationResult, FIXED_ONE, FIXED_SHIFT,
 };
 pub use helpers::{
-    Background, CollisionBox, CollisionCells, Position, Sprite, TextureData, TextureMap,
+    Background, CollisionBox, CollisionCells, Player, Position, Sprite, TextureData, TextureMap,
     TextureMetaMap, TextureType,
 };
 use smallvec::SmallVec;
@@ -554,7 +554,7 @@ pub fn raycast_column(
         perp_wall_dist += side_dist_y - delta_dist_y;
     }
 
-    perp_wall_dist = perp_wall_dist * position.plane_y_initial;
+    perp_wall_dist = perp_wall_dist * position.plane_length;
 
     let col_data = [0, column, 0, 0, 0, hit as i32, hit_type as i32];
 
@@ -744,7 +744,7 @@ pub fn draw_ceiling_floor_raycast(
                 }
                 // A flat surface has the same forward depth across an entire screen row.
                 let distance = (eye - surface_height) * width as f32 * 0.5 / p;
-                let row_distance = distance / position.plane_y_initial;
+                let row_distance = distance / position.plane_length;
                 // Skip the horizon and intersections behind or too close to the camera.
                 if !distance.is_finite() || row_distance <= 0.02 {
                     continue;
@@ -826,10 +826,10 @@ pub fn translate_coordinate_to_camera(
     let half_width = width / 2;
 
     // inverse camera matrix calculation
-    let transform_x = inv_det * (position.dir_y * point_dx - position.dir_x * point_dy)
-        / position.plane_y_initial;
+    let transform_x =
+        inv_det * (position.dir_y * point_dx - position.dir_x * point_dy) / position.plane_length;
     let transform_y = (inv_det * (-position.plane_y * point_dx + position.plane_x * point_dy))
-        / position.plane_y_initial;
+        / position.plane_length;
 
     let screen_x = ((half_width as f32) * (1.0 + (transform_x / transform_y))) as i32;
 
@@ -1165,7 +1165,7 @@ pub fn draw_meshes(
     let eye = position.z + 0.5;
     // Same scale as translate_coordinate_to_camera, so depths compare with walls and sprites.
     let scale = (position.plane_x * position.dir_y - position.dir_x * position.plane_y).abs()
-        / position.plane_y_initial;
+        / position.plane_length;
     // Fixed sun direction; surfaces are lit from either side so winding order does not matter.
     let light = [0.4, 0.3, 0.866_f32];
 
@@ -1358,6 +1358,10 @@ mod snapshot_tests;
 #[path = "tests/rotate_view.rs"]
 mod rotate_view_tests;
 
+#[cfg(test)]
+#[path = "tests/player.rs"]
+mod player_tests;
+
 #[inline(never)]
 pub fn draw_background_image_prescaled(
     position: &Position,
@@ -1412,6 +1416,133 @@ pub fn draw_background_image_prescaled(
                 }
             }
         });
+}
+
+// Furthest the view pitches up or down, in screen pixels.
+const MAX_PITCH: f32 = 200.0;
+
+// Callers pass distances and angles already scaled by their speed and the frame time.
+impl Player {
+    // Standing at x, y with feet at z, looking along dir; plane is the camera plane, whose
+    // length relative to dir sets the field of view.
+    pub fn new(x: f32, y: f32, z: f32, dir_x: f32, dir_y: f32, plane_x: f32, plane_y: f32) -> Self {
+        Player {
+            x,
+            y,
+            z,
+            dir_x,
+            dir_y,
+            plane_x,
+            plane_y,
+            pitch: 0.0,
+            plane_length: plane_x.abs().max(plane_y.abs()),
+            jetpack_active: false,
+        }
+    }
+
+    // The camera for render.
+    pub fn position(&self) -> Position {
+        Position {
+            x: self.x,
+            y: self.y,
+            map_x: self.x.floor() as i32,
+            map_y: self.y.floor() as i32,
+            dir_x: self.dir_x,
+            dir_y: self.dir_y,
+            plane_x: self.plane_x,
+            plane_y: self.plane_y,
+            pitch: self.pitch as i32,
+            z: self.z,
+            plane_length: self.plane_length,
+        }
+    }
+
+    pub fn x(&self) -> f32 {
+        self.x
+    }
+
+    pub fn y(&self) -> f32 {
+        self.y
+    }
+
+    pub fn z(&self) -> f32 {
+        self.z
+    }
+
+    pub fn dir_x(&self) -> f32 {
+        self.dir_x
+    }
+
+    pub fn dir_y(&self) -> f32 {
+        self.dir_y
+    }
+
+    pub fn plane_x(&self) -> f32 {
+        self.plane_x
+    }
+
+    pub fn plane_y(&self) -> f32 {
+        self.plane_y
+    }
+
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    pub fn jetpack_active(&self) -> bool {
+        self.jetpack_active
+    }
+
+    // Turn by angle radians; positive turns left.
+    pub fn rotate(&mut self, angle: f32) {
+        (self.dir_x, self.dir_y, self.plane_x, self.plane_y) =
+            rotate_view(angle, self.dir_x, self.dir_y, self.plane_x, self.plane_y);
+    }
+
+    // Move along the view; negative distances walk back. Walls, windows and solid models stop it.
+    pub fn walk(&mut self, distance: f32, world: &World) {
+        (self.x, self.y) = walk(
+            self.x, self.y, self.dir_x, self.dir_y, self.z, distance, world,
+        );
+    }
+
+    // Move up (positive) or down, then apply fall_distance of gravity unless hovering.
+    // Landing switches hovering off, so walking off an edge causes a fall.
+    pub fn move_vertical(&mut self, distance: f32, fall_distance: f32, world: &World) {
+        let (z, landed) = move_vertical(
+            self.x,
+            self.y,
+            self.z,
+            distance,
+            fall_distance,
+            self.jetpack_active,
+            world,
+        );
+        self.z = z;
+        if landed {
+            self.jetpack_active = false;
+        }
+    }
+
+    // Switch hovering on, then move vertically; hovering stays on after flying stops.
+    pub fn fly(&mut self, distance: f32, fall_distance: f32, world: &World) {
+        self.jetpack_active = true;
+        self.move_vertical(distance, fall_distance, world);
+    }
+
+    // Pitch the view by delta pixels, positive up, within MAX_PITCH.
+    pub fn look(&mut self, delta: f32) {
+        self.pitch = (self.pitch + delta).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    // Bring the pitch back towards level by up to amount pixels, in whole pixels.
+    pub fn level_pitch(&mut self, amount: f32) {
+        if self.pitch > 0.0 {
+            self.pitch = (self.pitch - amount).max(0.0).floor();
+        } else if self.pitch < 0.0 {
+            self.pitch = (self.pitch + amount).min(0.0).floor();
+        }
+    }
 }
 
 // Turn the view by angle radians, left when positive; return the rotated direction and

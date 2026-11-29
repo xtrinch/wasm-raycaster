@@ -1,10 +1,11 @@
 import { makeAutoObservable } from "mobx";
-import { move_vertical, rotate_view, walk } from "../../../wasm";
+import { WasmPlayer, WasmWorld } from "../../../wasm";
 import knifeHand from "../../assets/knife_hand.png";
 import { Bitmap } from "./bitmap";
-import { Camera } from "./camera";
 import { ControlStates } from "./controls";
 import { GridMap } from "./gridMap";
+
+// A copy of the player's state for the HUD and minimap; Rust's player owns the real one.
 export interface Position {
   x: number; // pos x of player
   y: number; // pos y of player
@@ -14,16 +15,16 @@ export interface Position {
   plane_x: number; // x component of camera plane
   plane_y: number; // y component of camera plane
   pitch: number;
-  plane_y_initial: number;
 }
 
 export class Player {
   public weapon: Bitmap;
   public paces: number;
+  // Rust keeps the position, view, pitch and hover state and applies collision to every move;
+  // render reads it directly.
+  public wasmPlayer: WasmPlayer;
+  // Refreshed from wasmPlayer after each update, for display.
   public position: Position;
-  public camera: Camera;
-  // Stay hovering after G/H is released; landing switches gravity back on.
-  public jetpackActive = false;
 
   constructor(
     x: number,
@@ -32,133 +33,62 @@ export class Player {
     dir_x: number,
     dir_y: number,
     plane_x: number,
-    plane_y: number,
-    camera: Camera
+    plane_y: number
   ) {
-    this.position = {
-      x,
-      y,
-      z,
-      dir_x,
-      dir_y,
-      plane_x,
-      plane_y,
-      pitch: 0,
-      plane_y_initial:
-        Math.abs(plane_y) > Math.abs(plane_x)
-          ? Math.abs(plane_y)
-          : Math.abs(plane_x), // basically direction vector length; TODO
-    };
+    this.wasmPlayer = new WasmPlayer(x, y, z, dir_x, dir_y, plane_x, plane_y);
+    this.position = this.readPosition();
     this.weapon = new Bitmap(knifeHand, 319, 320);
     this.paces = 0;
-    this.camera = camera;
 
-    makeAutoObservable(this);
+    makeAutoObservable(this, { wasmPlayer: false });
   }
 
-  // Positive angles (radians) turn left.
-  public rotate = (angle: number) => {
-    const [dir_x, dir_y, plane_x, plane_y] = rotate_view(
-      angle,
-      this.position.dir_x,
-      this.position.dir_y,
-      this.position.plane_x,
-      this.position.plane_y
-    );
-    this.position.dir_x = dir_x;
-    this.position.dir_y = dir_y;
-    this.position.plane_x = plane_x;
-    this.position.plane_y = plane_y;
+  private readPosition = (): Position => {
+    const p = this.wasmPlayer;
+    return {
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      dir_x: p.dir_x,
+      dir_y: p.dir_y,
+      plane_x: p.plane_x,
+      plane_y: p.plane_y,
+      pitch: p.pitch,
+    };
   };
 
-  // Rust stops the move at walls, windows and solid models.
-  public walk = (distance: number, map: GridMap) => {
-    const [x, y] = walk(
-      this.position.x,
-      this.position.y,
-      this.position.dir_x,
-      this.position.dir_y,
-      this.position.z,
-      distance,
-      map.world
-    );
-    this.position.x = x;
-    this.position.y = y;
-  };
-
-  // D/F move at 2/3 world unit per second, independent of canvas size.
-  public jumpUp = (frameTime: number) => this.moveVertical((2 / 3) * frameTime, frameTime);
-
-  public jumpDown = (frameTime: number) => this.moveVertical((-2 / 3) * frameTime, frameTime);
-
-  private moveVertical = (distance: number, frameTime: number) => {
-    const [z, landed] = move_vertical(
-      this.position.x,
-      this.position.y,
-      this.position.z,
-      distance,
-      frameTime / 6, // Gravity lowers feet by 1/6 world unit per second.
-      this.jetpackActive,
-      this.camera.map.world
-    );
-    this.position.z = z;
-    // Rust reports landing; stop hovering so walking off an edge causes a fall.
-    if (landed) this.jetpackActive = false;
-  };
-
-  public lookDown = (frameTime: number) => {
-    // look down
-    this.position.pitch -= Math.floor(400 * frameTime);
-    if (this.position.pitch < -200) this.position.pitch = -200;
-  };
-
-  public lookUp = (frameTime: number) => {
-    // look up
-    this.position.pitch += 400 * frameTime;
-    if (this.position.pitch > 200) this.position.pitch = 200;
-  };
-
-  private updateHeight = (controls: ControlStates, frameTime: number) => {
+  private updateHeight = (controls: ControlStates, world: WasmWorld, frameTime: number) => {
+    const fall = frameTime / 6; // Gravity lowers feet by 1/6 world unit per second.
     if (controls.jetpackUp || controls.jetpackDown) {
-      this.jetpackActive = true;
       // Opposite flight keys cancel; releasing both keeps hovering active.
       const direction = Number(controls.jetpackUp) - Number(controls.jetpackDown);
       // Flight travels one world unit per second.
-      this.moveVertical(direction * frameTime, frameTime);
-    } else if (!this.jetpackActive && controls.jumpDown) {
-      this.jumpDown(frameTime);
-    } else if (!this.jetpackActive && controls.jumpUp) {
-      this.jumpUp(frameTime);
+      this.wasmPlayer.fly(direction * frameTime, fall, world);
+    } else if (!this.wasmPlayer.jetpack_active && controls.jumpDown) {
+      // D/F move at 2/3 world unit per second, independent of canvas size.
+      this.wasmPlayer.moveVertical((-2 / 3) * frameTime, fall, world);
+    } else if (!this.wasmPlayer.jetpack_active && controls.jumpUp) {
+      this.wasmPlayer.moveVertical((2 / 3) * frameTime, fall, world);
     } else {
-      this.moveVertical(0, frameTime);
+      this.wasmPlayer.moveVertical(0, fall, world);
     }
   };
 
-  public update = (
-    controls: ControlStates,
-    map: GridMap,
-    frameTime: number
-  ) => {
-    // The arrows turn at 0.8π rad/s.
-    if (controls.left) this.rotate(0.8 * Math.PI * frameTime);
-    else if (controls.right) this.rotate(-0.8 * Math.PI * frameTime);
+  public update = (controls: ControlStates, map: GridMap, frameTime: number) => {
+    // The arrows turn at 0.8π rad/s. Positive angles (radians) turn left.
+    if (controls.left) this.wasmPlayer.rotate(0.8 * Math.PI * frameTime);
+    else if (controls.right) this.wasmPlayer.rotate(-0.8 * Math.PI * frameTime);
 
-    if (controls.forward) this.walk(3 * frameTime, map);
-    else if (controls.backward) this.walk(-3 * frameTime, map);
+    // Rust stops the move at walls, windows and solid models.
+    if (controls.forward) this.wasmPlayer.walk(3 * frameTime, map.world);
+    else if (controls.backward) this.wasmPlayer.walk(-3 * frameTime, map.world);
 
-    this.updateHeight(controls, frameTime);
+    this.updateHeight(controls, map.world, frameTime);
 
-    if (controls.lookDown) this.lookDown(frameTime);
-    else if (controls.lookUp) this.lookUp(frameTime);
+    if (controls.lookDown) this.wasmPlayer.look(-Math.floor(400 * frameTime)); // look down
+    else if (controls.lookUp) this.wasmPlayer.look(400 * frameTime); // look up
+    this.wasmPlayer.levelPitch(100 * frameTime);
 
-    if (this.position.pitch > 0)
-      this.position.pitch = Math.floor(
-        Math.max(0, this.position.pitch - 100 * frameTime)
-      );
-    else if (this.position.pitch < 0)
-      this.position.pitch = Math.floor(
-        Math.min(0, this.position.pitch + 100 * frameTime)
-      );
-
+    this.position = this.readPosition();
   };
 }
