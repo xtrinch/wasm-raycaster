@@ -13,6 +13,8 @@ stairs({ from: { x: 6, y: 3 }, to: { x: 7, y: 5 }, up: "south" })
 `from` and `to` are opposite corners of the footprint (multiples of 0.1), `up` is the
 direction the stairs climb, and `story` (default 0) is the floor they start on. There is one
 step per 0.1 of run, rising one story in total; steps are at most 0.1 high.
+[mesh-example.md](mesh-example.md) walks through the mesh and collision boxes of a
+two-step flight.
 
 ## 1. Walkable stairs as generated models
 
