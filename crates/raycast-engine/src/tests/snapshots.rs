@@ -386,6 +386,35 @@ fn snapshot_roof_from_above() {
     assert_snapshot("roof_from_above", &world, &camera(4.5, 9.5, 1.5, -40));
 }
 
+// Looking down at a roofed porch like the level's, whose north and south walls stand in the
+// open-air cells beside its roof: their slab caps meet the roof with no step, and the north
+// wall's window is capped like the wall pieces beside it.
+#[test]
+fn snapshot_walls_beside_a_roof_from_above() {
+    let thick_window = Placement::Segment(Segment {
+        kind: SegmentKind::Window,
+        direction: Direction::North,
+        x: 5.3,
+        y: 4.9,
+        length: 0.4,
+        thickness: 0.1,
+        story: 0,
+    });
+    let world = world(&[
+        area(0, 0, 12, 12, false, false, true),
+        area(5, 5, 2, 1, true, true, false),
+        segment(SegmentKind::Wall, 5.0, 4.9, 0.3),
+        thick_window,
+        segment(SegmentKind::Wall, 5.7, 4.9, 1.3),
+        segment(SegmentKind::Wall, 5.0, 6.0, 2.0),
+    ]);
+    assert_snapshot(
+        "walls_beside_a_roof_from_above",
+        &world,
+        &camera(6.0, 6.9, 1.0, -70),
+    );
+}
+
 // The placement moved to another story.
 fn on_story(placement: Placement, story: usize) -> Placement {
     match placement {
