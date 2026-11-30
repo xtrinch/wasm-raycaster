@@ -366,7 +366,7 @@ fn snapshot_mesh() {
             height: Some(0.6),
             angle: 30.0,
             color: [0.8, 0.3, 0.2],
-            solid: true,
+            collision: ModelCollision::Box,
         }))
         .unwrap();
     assert_snapshot("mesh", &world, &camera(4.5, 7.5, 0.0, 0));
@@ -501,5 +501,30 @@ fn snapshot_ground_story_through_gap() {
         "ground_story_through_gap",
         &gap_world(),
         &camera(5.0, 5.8, 1.0, -50),
+    );
+}
+
+// From the ground story, stairs climbing north (-y) through a gap in the slab, x 4-5 and
+// y 3-5, to the upper floor beyond it.
+#[test]
+fn snapshot_stairs() {
+    let mut placements = Vec::new();
+    for story in [0, 1] {
+        placements.push(on_story(area(0, 0, 12, 12, true, true, false), story));
+        placements.push(on_story(segment(SegmentKind::Wall, 1.0, 1.0, 8.0), story));
+    }
+    placements.push(area(4, 3, 1, 2, true, false, false));
+    placements.push(on_story(area(4, 3, 1, 2, false, true, false), 1));
+    placements.push(Placement::Stairs(Stairs {
+        from: Point { x: 4.1, y: 5.0 },
+        to: Point { x: 4.9, y: 3.0 },
+        up: Compass::North,
+        story: 0,
+        color: [0.6, 0.6, 0.55],
+    }));
+    assert_snapshot(
+        "stairs",
+        &two_story_world(&placements),
+        &camera(4.6, 6.6, 0.0, 30),
     );
 }

@@ -259,8 +259,9 @@ impl WasmWorld {
         Self(World::new(size, stories))
     }
 
-    /// An area, segment, sprite or model placement as built by levelBuilder.ts. Returns its
-    /// id, or 0 for areas, which cannot be removed. Throws when the grid cannot hold it.
+    /// An area, segment, sprite, model or stairs placement as built by levelBuilder.ts.
+    /// Returns its id (stairs get a model's), or 0 for areas, which cannot be removed. Throws
+    /// when the grid cannot hold it.
     pub fn add(&mut self, placement: JsValue) -> Result<u32, JsError> {
         let placement: Placement = serde_wasm_bindgen::from_value(placement)
             .map_err(|error| JsError::new(&error.to_string()))?;

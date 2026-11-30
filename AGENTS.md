@@ -49,8 +49,8 @@
 - Wall directions 1/2/3 use consecutive bits 6/7/8; window flags 1/2 use bits
   9/10. Bit 11 is reserved; wall count and geometry stay at bits 12-63.
 - The previous stairs/roof prototype is saved on `stairs-roof-prototype`.
-  Follow `docs/stairs/NEXT-STEPS.md` for the incremental replacement. This branch
-  implements flight and fixed-height roofs; stairs remain on the prototype branch.
+  Follow `docs/stairs/NEXT-STEPS.md` for the stairs plan. Stairs are placements that
+  `World` builds as models with surface collision; do not pack them into grid cells.
 - G/H ascend and descend; releasing both hovers until landing. Roof coverage is
   shared by Rust rendering and movement queries, including thin-wall tops.
 - Player x/y/z and movement distances use world units: one cell is 1 by 1,
@@ -58,8 +58,8 @@
   Scale z by canvas height only during rendering projection; collision must not
   depend on canvas size.
 - A world has a fixed number of stories, each one unit tall, set when it is built.
-  Players reach other stories only by flying through gaps in the slabs; stairs come
-  later (see `docs/stairs/NEXT-STEPS.md`).
+  Players reach other stories by stairs through gaps in the slabs, or by flying
+  through the gaps (see `docs/stairs/NEXT-STEPS.md`).
 - Generated bindings live in `packages/app/wasm/` (gitignored). Rebuild them
   whenever a Rust export changes; do not hand-edit generated files.
 

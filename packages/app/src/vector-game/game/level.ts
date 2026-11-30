@@ -9,7 +9,7 @@ import rangerObj from "../../assets/models/woman-ranger.obj?raw";
 import tableMtl from "../../assets/models/table.mtl?raw";
 import tableObj from "../../assets/models/table.obj?raw";
 import { TextureType, WasmWorld } from "../../../wasm";
-import { addMesh, area, compileLevel, door, model, pillar, sprite, wall, window } from "./levelBuilder";
+import { addMesh, area, compileLevel, door, model, pillar, sprite, stairs, wall, window } from "./levelBuilder";
 import { parseMtl, parseObj } from "./objModel";
 
 const peasantMesh = parseObj(peasantObj, parseMtl(peasantMtl));
@@ -28,7 +28,8 @@ const WOMAN_HEIGHT = 1.78 / METRES_PER_UNIT;
 // The player starts at (4, 4) facing north (-y); see gameLoop.ts. Built once the WASM
 // module has loaded (gameContext.tsx), since the world lives there.
 export function buildLevel(): WasmWorld {
-  // A ground story and one upper story, reached by flying (G) through a gap in the ceiling.
+  // A ground story and one upper story, reached by the stairs in a gap in the ceiling or by
+  // flying (G) through it.
   const world = new WasmWorld(13, 2);
   const peasant = addMesh(world, peasantMesh);
   const ranger = addMesh(world, rangerMesh);
@@ -47,6 +48,9 @@ export function buildLevel(): WasmWorld {
     area({ x: 3, y: 9, w: 1, h: 1, road: true }),
     // The gap in the ceiling just ahead of the player start, up into the upper story.
     area({ x: 3, y: 3, w: 2, h: 1, floor: true }),
+    // Stairs along the gap's north side, climbing east from x 3 to the upper floor at x 5:
+    // twenty steps of 0.05 (15 cm). The 0.2 left beside them keeps the player start clear.
+    stairs({ from: { x: 3, y: 3 }, to: { x: 5, y: 3.8 }, up: "east" }),
 
     // Upper story over the west part of the building: x 2-8, y 2-7, with the same gap in
     // its floor. Its east door opens onto the ground story's roof.
@@ -123,10 +127,10 @@ export function buildLevel(): WasmWorld {
     model({ mesh: peasant, x: 2.4, y: 4.2, angle: 270, height: WOMAN_HEIGHT }),
     model({ mesh: ranger, x: 0.8, y: 3.2, angle: 90, height: WOMAN_HEIGHT }),
     // Bed against the west wall of the small room at x 6-8, y 6-8, headboard to the north.
-    model({ mesh: bed, x: 6.17, y: 6.45, scale: FURNITURE_SCALE, solid: true }),
+    model({ mesh: bed, x: 6.17, y: 6.45, scale: FURNITURE_SCALE, collision: "box" }),
     // Table by the west window of the hall, with the chair facing it from the south.
-    model({ mesh: table, x: 2.58, y: 5.7, scale: FURNITURE_SCALE, solid: true }),
-    model({ mesh: chair, x: 2.58, y: 5.96, angle: 180, scale: FURNITURE_SCALE, solid: true }),
+    model({ mesh: table, x: 2.58, y: 5.7, scale: FURNITURE_SCALE, collision: "box" }),
+    model({ mesh: chair, x: 2.58, y: 5.96, angle: 180, scale: FURNITURE_SCALE, collision: "box" }),
     sprite({ x: 4, y: 7, height: 0.7, texture: TextureType.PILLAR }),
     sprite({ x: 5, y: 5, height: 0.7, texture: TextureType.PILLAR }),
     sprite({ x: 14, y: 8.5, height: 0.5, texture: TextureType.PILLAR }),

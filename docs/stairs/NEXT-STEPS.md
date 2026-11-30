@@ -1,58 +1,48 @@
-# Smaller steps for stairs and wall heights
+# Stairs
 
-The current stairs work, but the changes are difficult to review. Preserve that
-version, then build the underlying features in small, separately reviewable steps.
+Stairs are authored as placements and built by `World` as models: a generated mesh, drawn by
+the mesh pass like any model, with collision sampled from that mesh. The first plan, steps as
+walls with heights in the grid, was dropped: a cell holds three wall slots, a stair has ten
+steps per cell, and drawing many short walls would multiply the sprite pass's per-row work.
+The previous prototype is saved on `stairs-roof-prototype`.
 
-## 0. Preserve the current work
+```ts
+stairs({ from: { x: 3, y: 3 }, to: { x: 5, y: 3.8 }, up: "east" })
+```
 
-- [x] Save the current implementation on `stairs-roof-prototype`. Required textures
-      were already tracked in the base history.
-- [ ] Start a separate branch from the version before the stairs changes.
-- [ ] Keep each step below in its own change. Avoid unrelated cleanup or refactoring.
+`from` and `to` are opposite corners of the footprint (multiples of 0.1), `up` is the
+direction the stairs climb, and `story` (default 0) is the floor they start on. There is one
+step per 0.1 of run, rising one story in total; steps are at most 0.1 high.
 
-## 1. Flight and roof movement
+## 1. Walkable stairs as generated models
 
-- [x] Add G/H jetpack controls for ascending and descending. Release both to hover;
-      landing turns flight off. Preserve the existing D/F controls.
-- [x] Render roofs at the tops of the existing fixed-height walls with concrete.
-- [x] Fly onto a roof, land and walk on it, block entry through wall sides, and
-      fall when walking off an edge.
-- [ ] Check views from below, above, and beside roofs, including looking down at
-      thin wall tops. Check occlusion and the previously observed edge smearing.
-- [ ] Check performance before proceeding. No stairs or wider grid format yet.
+- [x] Models get a collision option: `none`, `box` (the old `solid`), or `surface`, which
+      samples the top of the placed triangles every 0.1 into merged boxes.
+- [x] `CollisionCells` keeps several boxes per model.
+- [x] A `stairs` placement; `World::add_stairs` generates the mesh and places it as a model
+      with `surface` collision, so it is drawn, culled, removed and moved like any model.
+- [x] Walking climbs and follows steps up to `STEP_UP` (0.1), in substeps of 0.05, and stops
+      where the eyes would hit the ceiling. Support from model boxes uses the player's radius.
+- [x] Stairs in the level's ceiling gap; tests for building, walking, landing and blocking;
+      a snapshot from below.
 
-## 2. Support variable-height walls
+## 2. Textured models
 
-- [ ] Agree on height precision, range, and the smallest necessary grid-format change.
-- [ ] Store wall heights in the grid and make existing wall rendering read them.
-- [ ] Render wall tops at their actual heights using the horizontal surface renderer.
-      A wide, short wall is a platform; no separate raised-platform feature is needed.
-- [ ] Extend roof walking support to the different wall-top heights.
-- [ ] Ensure short walls reveal taller walls behind them and collision respects height.
-- [ ] Use flight controls to inspect a small test layout with different wall heights.
-- [ ] Verify existing doors, windows, and ground-level rendering still work.
+- [ ] Add texture coordinates and a texture per triangle to the model triangle format, with
+      perspective-correct texturing in the mesh pass's fill; untextured triangles keep the
+      flat-colour loop.
+- [ ] Texture the stairs, with world-aligned coordinates so treads line up with floors; give
+      treads the floor's lighting so the top tread matches the floor beside it.
+- [ ] Measure the triangle-setup cost of the larger triangle format with the women in view.
 
-## 3. Revisit stairs after those foundations work
+## Later
 
-- [ ] Count the fields needed for explicit geometry before choosing a wider cell size.
-      The discussed 512-bit layout is a proposal, not an agreed format.
-- [ ] Decide how to author readable map data and pack it at build time, so runtime
-      rendering does not generate stair geometry.
-- [ ] Represent steps using ordinary walls with heights; their tops are the treads.
-- [ ] Add automatic stepping up and down small height differences.
-- [ ] Reuse the saved branch's textures, fixes, and relevant tests where useful.
-- [ ] Remove the special stair-box buffer and renderer once the shared path replaces them.
+- [ ] Smooth the camera height while climbing, so each step does not jolt the view.
+- [ ] Landings and half flights: stairs rising less than one story.
+- [ ] Open stairs with a walkable space under them.
+- [ ] Show stairs on the minimap.
+- [ ] Reduce the mesh pass's cost when a model fills much of the screen, for example by
+      skipping triangles hidden behind nearer ones per screen tile.
 
-## Later cleanup
-
-- [ ] Bring back the flight/movement and roof regression tests saved on
-      `stairs-roof-prototype`.
-
-- [ ] Add broader floor-rendering tests for plane heights, visibility, depth order,
-      gaps and thin-wall tops alongside the later renderer work.
-- [ ] Move `draw_ceiling_floor_raycast` and its supporting types from
-      `crates/raycast-engine/src/lib.rs` into a dedicated floor-rendering module after the behavior changes are reviewed.
-      Keep the current name and location while reviewing flight and roof support.
-
-Finish and review each step before starting the next. Keep comments short and
-describe packed fields in plain terms.
+Finish and review each step before starting the next. Keep comments short and describe packed
+fields in plain terms.

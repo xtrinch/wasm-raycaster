@@ -249,7 +249,7 @@ fn place_model(world: &mut World, x: f64, y: f64, half_x: f64, half_y: f64) -> u
             height: None,
             angle: 0.0,
             color: [0.8; 3],
-            solid: false,
+            collision: ModelCollision::None,
         })
         .unwrap()
 }
