@@ -17,13 +17,19 @@ const rangerMesh = parseObj(rangerObj, parseMtl(rangerMtl));
 const bedMesh = parseObj(bedObj, parseMtl(bedMtl));
 const chairMesh = parseObj(chairObj, parseMtl(chairMtl));
 const tableMesh = parseObj(tableObj, parseMtl(tableMtl));
-// Furniture files are in metres; this matches the women, 1.78 m tall at height 0.8.
-const FURNITURE_SCALE = 0.45;
+// The level's scale: one world unit (a cell, and a story) is 3 m, so a 0.9 ceiling is 2.7 m
+// and the engine's eye height, 0.55, is 1.65 m.
+const METRES_PER_UNIT = 3;
+// Furniture files are in metres.
+const FURNITURE_SCALE = 1 / METRES_PER_UNIT;
+// The women are 1.78 m tall.
+const WOMAN_HEIGHT = 1.78 / METRES_PER_UNIT;
 
 // The player starts at (4, 4) facing north (-y); see gameLoop.ts. Built once the WASM
 // module has loaded (gameContext.tsx), since the world lives there.
 export function buildLevel(): WasmWorld {
-  const world = new WasmWorld(13);
+  // A ground story and one upper story, reached by flying (G) through a gap in the ceiling.
+  const world = new WasmWorld(13, 2);
   const peasant = addMesh(world, peasantMesh);
   const ranger = addMesh(world, rangerMesh);
   const bed = addMesh(world, bedMesh);
@@ -39,12 +45,35 @@ export function buildLevel(): WasmWorld {
     area({ x: 11, y: 2, w: 1, h: 1, road: true }),
     area({ x: 8, y: 5, w: 4, h: 2, road: true }),
     area({ x: 3, y: 9, w: 1, h: 1, road: true }),
+    // The gap in the ceiling just ahead of the player start, up into the upper story.
+    area({ x: 3, y: 3, w: 2, h: 1, floor: true }),
+
+    // Upper story over the west part of the building: x 2-8, y 2-7, with the same gap in
+    // its floor. Its east door opens onto the ground story's roof.
+    area({ x: 2, y: 2, w: 6, h: 5, floor: true, ceiling: true, story: 1 }),
+    area({ x: 3, y: 3, w: 2, h: 1, ceiling: true, story: 1 }),
+    wall({ x: 2, y: 2, direction: "north", length: 2, story: 1 }),
+    window({ x: 4, y: 2, direction: "north", length: 1, story: 1 }),
+    wall({ x: 5, y: 2, direction: "north", length: 3, story: 1 }),
+    wall({ x: 2, y: 6.9, direction: "north", length: 3, story: 1 }),
+    window({ x: 5, y: 6.9, direction: "north", length: 1, thickness: 0.1, story: 1 }),
+    wall({ x: 6, y: 6.9, direction: "north", length: 2, story: 1 }),
+    wall({ x: 2, y: 2, direction: "east", length: 2, story: 1 }),
+    window({ x: 2, y: 4, direction: "east", length: 2, story: 1 }),
+    wall({ x: 2, y: 6, direction: "east", length: 1, story: 1 }),
+    wall({ x: 7.9, y: 2, direction: "east", length: 2, story: 1 }),
+    door({ x: 7.9, y: 4, direction: "east", length: 1, story: 1 }),
+    wall({ x: 7.9, y: 5, direction: "east", length: 2, story: 1 }),
+    sprite({ x: 3, y: 5, z: 1, height: 0.7, texture: TextureType.PILLAR }),
 
     // Walls running along x (north)
     wall({ x: 2, y: 2, direction: "north", length: 1 }),
     window({ x: 3, y: 2, direction: "north", length: 1 }),
     wall({ x: 4, y: 2, direction: "north", length: 7.1 }),
-    wall({ x: 1, y: 2.9, direction: "north", length: 1 }),
+    // The porch's north wall, with a narrow window flush in it.
+    wall({ x: 1, y: 2.9, direction: "north", length: 0.3 }),
+    window({ x: 1.3, y: 2.9, direction: "north", length: 0.4, thickness: 0.1 }),
+    wall({ x: 1.7, y: 2.9, direction: "north", length: 0.3 }),
     wall({ x: 11, y: 3, direction: "north", length: 1 }),
     wall({ x: 1, y: 4, direction: "north", length: 1 }),
     wall({ x: 8, y: 4.9, direction: "north", length: 1 }),
@@ -64,7 +93,10 @@ export function buildLevel(): WasmWorld {
 
     // Walls running along y (east)
     wall({ x: 2, y: 2, direction: "east", length: 1 }),
-    door({ x: 1, y: 3, direction: "east", length: 1 }),
+    // The porch door, narrowed to 0.6 with a strip of wall on each side.
+    wall({ x: 1, y: 3, direction: "east", length: 0.2 }),
+    door({ x: 1, y: 3.2, direction: "east", length: 0.6 }),
+    wall({ x: 1, y: 3.8, direction: "east", length: 0.2 }),
     window({ x: 2, y: 4.1, direction: "east", length: 2.9 }),
     wall({ x: 2, y: 7, direction: "east", length: 3 }),
     wall({ x: 2.9, y: 9, direction: "east", length: 1 }),
@@ -88,13 +120,13 @@ export function buildLevel(): WasmWorld {
     sprite({ x: -2, y: 5, height: 0.5, texture: TextureType.TREE_CONE }),
     sprite({ x: -1, y: 6, height: 0.9, texture: TextureType.BUSH1 }),
     sprite({ x: -2, y: 4, height: 1, texture: TextureType.TREE_VASE }),
-    model({ mesh: peasant, x: 2.4, y: 4.2, angle: 270, height: 0.8 }),
-    model({ mesh: ranger, x: 0.8, y: 3.2, angle: 90, height: 0.8 }),
+    model({ mesh: peasant, x: 2.4, y: 4.2, angle: 270, height: WOMAN_HEIGHT }),
+    model({ mesh: ranger, x: 0.8, y: 3.2, angle: 90, height: WOMAN_HEIGHT }),
     // Bed against the west wall of the small room at x 6-8, y 6-8, headboard to the north.
-    model({ mesh: bed, x: 6.23, y: 6.57, scale: FURNITURE_SCALE, solid: true }),
+    model({ mesh: bed, x: 6.17, y: 6.45, scale: FURNITURE_SCALE, solid: true }),
     // Table by the west window of the hall, with the chair facing it from the south.
-    model({ mesh: table, x: 2.75, y: 5.7, scale: FURNITURE_SCALE, solid: true }),
-    model({ mesh: chair, x: 2.75, y: 6.05, angle: 180, scale: FURNITURE_SCALE, solid: true }),
+    model({ mesh: table, x: 2.58, y: 5.7, scale: FURNITURE_SCALE, solid: true }),
+    model({ mesh: chair, x: 2.58, y: 5.96, angle: 180, scale: FURNITURE_SCALE, solid: true }),
     sprite({ x: 4, y: 7, height: 0.7, texture: TextureType.PILLAR }),
     sprite({ x: 5, y: 5, height: 0.7, texture: TextureType.PILLAR }),
     sprite({ x: 14, y: 8.5, height: 0.5, texture: TextureType.PILLAR }),

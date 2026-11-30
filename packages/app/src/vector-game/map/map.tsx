@@ -8,10 +8,12 @@ import MapPerson from "./mapPerson";
 const Map = () => {
   const gameContext = useContext(GameContext);
 
-  // A fresh copy each render, so runtime edits to the world show on the minimap.
-  const map = gameContext.gameLoop?.map?.world.grid();
+  const world = gameContext.gameLoop?.map?.world;
   const size = gameContext.gameLoop?.map?.size;
   const playerPosition = gameContext.gameLoop?.player?.position;
+  // A fresh copy each render, so runtime edits to the world show on the minimap; it shows the
+  // story the player's feet are in.
+  const map = playerPosition && world?.grid(playerPosition.story);
   const fps = gameContext.gameLoop?.fps;
   const minFps = gameContext.gameLoop?.getMinFPS();
   const passTimes = gameContext.gameLoop?.passTimes ?? [];
@@ -26,11 +28,18 @@ const Map = () => {
     >
       <div className="text-white">{fps} FPS</div>
       <div className="text-white">{minFps} min FPS</div>
+      <div className="text-white">story {playerPosition.story}</div>
       {passTimes.map((time, pass) => (
         <div key={TIMED_PASS_NAMES[pass]} className="text-white whitespace-nowrap">
           {TIMED_PASS_NAMES[pass]} {time.toFixed(2)} ms
         </div>
       ))}
+      {/* A green dot while the jetpack is on; the row keeps its space so the map does not move. */}
+      <div className="h-[12px] flex items-center">
+        {playerPosition.jetpack_active && (
+          <div className="w-[8px] h-[8px] rounded-full bg-green-500" title="jetpack on" />
+        )}
+      </div>
       <MapPerson playerPosition={{ ...playerPosition }} size={size} />
       <MapDetail map={map} size={size} />
     </div>

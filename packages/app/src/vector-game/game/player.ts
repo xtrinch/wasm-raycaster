@@ -15,6 +15,8 @@ export interface Position {
   plane_x: number; // x component of camera plane
   plane_y: number; // y component of camera plane
   pitch: number;
+  jetpack_active: boolean; // hovering after G/H until landing
+  story: number; // the story the feet are in, as Rust's player reports it
 }
 
 export class Player {
@@ -33,17 +35,18 @@ export class Player {
     dir_x: number,
     dir_y: number,
     plane_x: number,
-    plane_y: number
+    plane_y: number,
+    world: WasmWorld
   ) {
     this.wasmPlayer = new WasmPlayer(x, y, z, dir_x, dir_y, plane_x, plane_y);
-    this.position = this.readPosition();
+    this.position = this.readPosition(world);
     this.weapon = new Bitmap(knifeHand, 319, 320);
     this.paces = 0;
 
     makeAutoObservable(this, { wasmPlayer: false });
   }
 
-  private readPosition = (): Position => {
+  private readPosition = (world: WasmWorld): Position => {
     const p = this.wasmPlayer;
     return {
       x: p.x,
@@ -54,6 +57,8 @@ export class Player {
       plane_x: p.plane_x,
       plane_y: p.plane_y,
       pitch: p.pitch,
+      jetpack_active: p.jetpack_active,
+      story: p.story(world),
     };
   };
 
@@ -89,6 +94,6 @@ export class Player {
     else if (controls.lookUp) this.wasmPlayer.look(400 * frameTime); // look up
     this.wasmPlayer.levelPitch(100 * frameTime);
 
-    this.position = this.readPosition();
+    this.position = this.readPosition(map.world);
   };
 }

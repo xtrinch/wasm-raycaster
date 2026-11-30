@@ -15,7 +15,7 @@ fn fixture() -> LevelFixture {
 }
 
 fn load(fixture: &LevelFixture) -> World {
-    let mut world = World::new(fixture.size);
+    let mut world = World::new(fixture.size, 1);
     for placement in &fixture.placements {
         world.add(*placement).unwrap();
     }
@@ -34,6 +34,7 @@ fn segment(kind: SegmentKind, x: f64, y: f64, direction: Direction, length: f64)
         } else {
             0.1
         },
+        story: 0,
     }
 }
 
@@ -52,6 +53,7 @@ fn tree(x: f64, y: f64) -> SpritePlacement {
         texture: 6,
         height: 1.5,
         angle: 0.0,
+        z: 0.0,
     }
 }
 
@@ -133,7 +135,7 @@ fn the_level_places_the_same_sprites_as_the_typescript_builder() {
 
 #[test]
 fn a_rejected_segment_changes_nothing() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     for y in [1.0, 1.3, 1.6] {
         world
             .add_segment(wall(2.0, y, Direction::North, 1.0))
@@ -150,7 +152,7 @@ fn a_rejected_segment_changes_nothing() {
 
 #[test]
 fn invalid_segments_report_the_typescript_errors() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     assert_eq!(
         world.add_segment(wall(1.05, 1.0, Direction::North, 1.0)),
         Err("wall at (1.05, 1) position 1.05 is not a multiple of 0.1".to_string())
@@ -181,6 +183,7 @@ fn invalid_segments_report_the_typescript_errors() {
             floor: true,
             ceiling: false,
             road: false,
+            story: 0,
         })),
         Err("area reaches cell (3, 2) outside the 3x3 grid".to_string())
     );
@@ -190,7 +193,7 @@ fn invalid_segments_report_the_typescript_errors() {
 
 #[test]
 fn windows_move_to_a_slot_that_can_hold_them() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     world
         .add_segment(wall(1.0, 1.0, Direction::North, 1.0))
         .unwrap();
@@ -212,7 +215,7 @@ fn get_bits_of(value: u64, start: u64) -> u64 {
 
 #[test]
 fn removing_a_segment_restores_its_cells() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     world
         .set_area(Area {
             x: 0,
@@ -222,6 +225,7 @@ fn removing_a_segment_restores_its_cells() {
             floor: true,
             ceiling: true,
             road: false,
+            story: 0,
         })
         .unwrap();
     let before = world.grid().to_vec();
@@ -237,7 +241,7 @@ fn removing_a_segment_restores_its_cells() {
 
 #[test]
 fn removing_a_segment_keeps_the_others_in_its_cells() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     let first = world
         .add_segment(wall(1.0, 1.0, Direction::North, 1.0))
         .unwrap();
@@ -246,7 +250,7 @@ fn removing_a_segment_keeps_the_others_in_its_cells() {
         .unwrap();
     world.remove(first);
 
-    let mut expected = World::new(3);
+    let mut expected = World::new(3, 1);
     expected
         .add_segment(window(1.0, 1.5, Direction::North, 1.0))
         .unwrap();
@@ -255,7 +259,7 @@ fn removing_a_segment_keeps_the_others_in_its_cells() {
 
 #[test]
 fn sprites_move_between_cells_and_can_be_removed() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     let id = world.add_sprite(tree(0.5, 0.5));
     assert_eq!(world.sprites_at(&(0, 0))[0].height, 150);
 
@@ -274,7 +278,7 @@ fn sprites_move_between_cells_and_can_be_removed() {
 
 #[test]
 fn walls_cannot_be_moved() {
-    let mut world = World::new(3);
+    let mut world = World::new(3, 1);
     let id = world
         .add_segment(wall(1.0, 1.0, Direction::North, 1.0))
         .unwrap();
@@ -285,7 +289,7 @@ fn walls_cannot_be_moved() {
 
 #[test]
 fn solid_models_collide_where_they_stand() {
-    let mut world = World::new(4);
+    let mut world = World::new(4, 1);
     let mesh = world.add_mesh(bounds_mesh(0.2, 0.25, 0.5));
     // Footprint x 1..1.4, y 1..2, top 0.25.
     let bed = world.add_model(model(mesh, 1.2, 1.5, true)).unwrap();
@@ -308,7 +312,7 @@ fn solid_models_collide_where_they_stand() {
 
 #[test]
 fn models_that_are_not_solid_do_not_collide() {
-    let mut world = World::new(4);
+    let mut world = World::new(4, 1);
     let mesh = world.add_mesh(bounds_mesh(0.2, 0.25, 0.5));
     let id = world.add_model(model(mesh, 1.2, 1.5, false)).unwrap();
     assert!(world.solids().boxes_in((0, 0), (3, 3)).is_empty());
@@ -317,7 +321,7 @@ fn models_that_are_not_solid_do_not_collide() {
 
 #[test]
 fn a_model_needs_an_added_mesh() {
-    let mut world = World::new(4);
+    let mut world = World::new(4, 1);
     assert_eq!(
         world.add_model(model(0, 1.0, 1.0, false)),
         Err("model mesh 0 was never added".to_string())
@@ -326,7 +330,7 @@ fn a_model_needs_an_added_mesh() {
 
 #[test]
 fn models_stand_on_z_centred_on_x_y_and_scaled_to_their_height() {
-    let mut world = World::new(8);
+    let mut world = World::new(8, 1);
     // One triangle, 1 wide along file x and 2 tall along file y, facing file +z.
     let mesh = world.add_mesh(Mesh {
         positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0],

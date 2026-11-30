@@ -27,6 +27,7 @@ fn solids(data: &[f32]) -> CollisionCells {
             min_y: s[1],
             max_x: s[2],
             max_y: s[3],
+            bottom: 0.0,
             top: s[4],
         };
         collision.insert(id as u32, solid);
@@ -41,18 +42,20 @@ fn step(
     cells: &[u64],
     collision: &CollisionCells,
 ) -> (f32, f32) {
-    walk_step(from.0, from.1, delta.0, delta.1, z, cells, 3, collision)
+    walk_step(from.0, from.1, delta.0, delta.1, z, cells, 3, 1, collision)
 }
 
 #[test]
 fn wall_slots_become_world_boxes() {
-    let boxes: Vec<CollisionBox> = wall_boxes(NORTH_WALL, 1, 1).collect();
+    let boxes: Vec<CollisionBox> = wall_boxes(NORTH_WALL, 1, 1, 0).collect();
     assert_eq!(boxes.len(), 1);
     let b = boxes[0];
-    assert_eq!((b.min_x, b.max_x, b.top), (1.0, 2.0, 1.0));
+    // Walls stop one slab thickness under their story's top.
+    assert_eq!((b.min_x, b.max_x), (1.0, 2.0));
+    assert!((b.top - (1.0 - SLAB_THICKNESS)).abs() < 1e-6);
     assert!((b.min_y - 1.0).abs() < 1e-6 && (b.max_y - 1.1).abs() < 1e-6);
     // A full-cell block is one box covering the cell.
-    let full: Vec<CollisionBox> = wall_boxes(1, 2, 0).collect();
+    let full: Vec<CollisionBox> = wall_boxes(1, 2, 0, 0).collect();
     assert_eq!(
         (full[0].min_x, full[0].min_y, full[0].max_x, full[0].max_y),
         (2.0, 0.0, 3.0, 1.0)
@@ -61,7 +64,7 @@ fn wall_slots_become_world_boxes() {
 
 #[test]
 fn doors_do_not_collide_but_still_support_roof_walking() {
-    assert_eq!(wall_boxes(EAST_DOOR, 1, 1).count(), 0);
+    assert_eq!(wall_boxes(EAST_DOOR, 1, 1, 0).count(), 0);
     assert!(inside_wall_footprint(EAST_DOOR, 0.05, 0.5));
     let none = solids(&[]);
     assert_eq!(

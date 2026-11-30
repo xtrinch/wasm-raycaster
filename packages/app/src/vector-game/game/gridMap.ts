@@ -85,12 +85,13 @@ export class GridMap {
     this.light = 0;
 
     // Each cell is one u64, row-major (index = y * size + x). Encoded in src/world.rs,
-    // decoded in src/lib.rs.
+    // decoded in src/lib.rs. Each story has its own size by size layer of cells, ground
+    // story first; story k runs from height k to k + 1.
     //
     // Flags (bits 0-11):
     //   bit 0     - cell has segments (minimap colour); exactly 0x1 is a solid full-cell block
-    //   bit 1     - floor
-    //   bit 2     - ceiling underside and roof top
+    //   bit 1     - floor (on an upper story, also the slab under it)
+    //   bit 2     - ceiling underside and roof top; slabs are 0.1 thick (SLAB_THICKNESS)
     //   bit 3     - road
     //   bit 4     - segment slots 1 and 2 are doors (one shared bit)
     //   bit 5     - segment slot 0 is a door

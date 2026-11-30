@@ -96,14 +96,15 @@ pub fn footprint_cells(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Vec<Ce
         .collect()
 }
 
-// An obstacle for movement in world units: an axis-aligned footprint and its top height.
-// Walls, windows and solid models all collide as these boxes.
+// An obstacle for movement in world units: an axis-aligned footprint and its bottom and top
+// heights. Walls, windows and solid models all collide as these boxes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionBox {
     pub min_x: f32,
     pub min_y: f32,
     pub max_x: f32,
     pub max_y: f32,
+    pub bottom: f32,
     pub top: f32,
 }
 
@@ -207,6 +208,30 @@ pub struct Sprite {
     pub column: u32,
     pub distance: f32,
     pub distance_fixed: i32,
+    pub z: f32, // height of its bottom in world units; a wall hit's is its story's floor
+}
+
+// For one screen column's ray, taken when the ray enters a cell: the range of heights at which
+// the walls and slabs the ray has already passed block the view. Those walls and slabs are all
+// nearer to the eye than this cell. Heights are z in world units, as for every position: the
+// ground is 0 and story k runs from k to k + 1. A sprite or model in this cell, or any cell
+// farther along this ray, whose whole height lies from `bottom` to `top` cannot be seen in this
+// screen column. NONE blocks no height; ALL blocks every height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockedHeights {
+    pub bottom: f32,
+    pub top: f32,
+}
+
+impl BlockedHeights {
+    pub const NONE: BlockedHeights = BlockedHeights {
+        bottom: f32::INFINITY,
+        top: f32::NEG_INFINITY,
+    };
+    pub const ALL: BlockedHeights = BlockedHeights {
+        bottom: f32::NEG_INFINITY,
+        top: f32::INFINITY,
+    };
 }
 
 pub struct TranslationResult {
@@ -267,6 +292,17 @@ pub fn get_grid_value(map_x: i32, map_y: i32, map_width: i32, map_data: &[u64]) 
     }
 
     return map_data[map_index];
+}
+
+// One story's layer of the packed grid, which holds a size by size layer per story from the
+// ground up; empty for a story that does not exist, so every read from it returns 0.
+#[inline(always)]
+pub fn story_layer(map_data: &[u64], map_width: usize, story: i32) -> &[u64] {
+    let layer = map_width * map_width;
+    if story < 0 || (story as usize + 1) * layer > map_data.len() {
+        return &[];
+    }
+    &map_data[story as usize * layer..(story as usize + 1) * layer]
 }
 
 #[inline(always)]
