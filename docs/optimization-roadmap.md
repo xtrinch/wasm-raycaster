@@ -63,9 +63,10 @@ saving given is an **estimate** from reading the code, not a measurement.
 
 5. **Draw floors per column, from the wall rays.** With many stories the floor pass is the
    largest pass by far: about 32 ms looking down from above a 10-story tower, measured
-   natively at 1254 × 627. For each screen row it tries every horizontal surface on that
-   side of the eye, nearest first: up to two per plane (a slab's top, then bare wall tops
-   0.1 lower). Each undrawn pixel of the row is tested against each surface until something
+   natively at 1254 × 627, when walls without a slab over them still had bare tops 0.1 under
+   the plane, a second surface per plane. For each screen row it tries every horizontal
+   surface on that side of the eye, nearest first: one per plane (a slab's top, with the
+   slab caps of the walls under it, or its underside). Each undrawn pixel of the row is tested against each surface until something
    draws it. Plane masks (section 4 of architecture.md) make each test cheaper and drop
    surfaces nothing uses, but a pixel still tests every plane that has content somewhere.
 
@@ -79,8 +80,8 @@ saving given is an **estimate** from reading the code, not a measurement.
    How it would work, in the style of Doom's visplanes:
    1. **Record per column.** Run the wall rays first. As a ray crosses each cell, for every
       plane whose mask bit is set there, append the open rows the surface covers to that
-      surface's list for this column (surface = plane k and top, underside or bare wall
-      tops), then mark those rows filled. Walls, bands and edges fill rows as in PR #14.
+      surface's list for this column (surface = plane k and top or underside), then mark
+      those rows filled. Walls, bands and edges fill rows as in PR #14.
       Rows nothing covers by the end are sky.
    2. **Draw per row.** Turn each surface's per-column row ranges into horizontal runs: for
       screen row y, the columns where that surface shows form runs `x₀..x₁`. Draw each run
