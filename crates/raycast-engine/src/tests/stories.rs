@@ -414,3 +414,32 @@ fn a_standalone_pillar_is_as_tall_as_every_wall_and_its_top_holds_the_player() {
     above.walk(0.5, &world);
     assert!((above.y() - 2.1).abs() < 1e-6, "y = {}", above.y());
 }
+
+#[test]
+fn plane_masks_say_which_surfaces_each_cell_has() {
+    let mut world = build(
+        3,
+        2,
+        &[
+            // (0, 0): a floored, ceilinged room with a roof over its upper story.
+            area(0, 0, 1, 1, true, true, 0),
+            area(0, 0, 1, 1, false, true, 1),
+        ],
+    );
+    // (1, 1): a bare wall on the ground story, with nothing over it.
+    let wall = world.add(wall(1.0, 1.0, 1.0, 0)).unwrap();
+    let mask = |world: &World, x: usize, y: usize| world.plane_masks()[y * 3 + x];
+    let footprint = |plane: u32| 1u64 << (PLANE_FOOTPRINT_BIT + plane);
+
+    // Ground floor, the slab at height 1 and the roof at height 2.
+    assert_eq!(mask(&world, 0, 0), 0b111);
+    // The wall's bottom on the ground and its bare top under plane 1.
+    assert_eq!(mask(&world, 1, 1), footprint(0) | footprint(1));
+    assert_eq!(mask(&world, 2, 2), 0);
+    assert_eq!(world.planes_used(), 0b111 | footprint(0) | footprint(1));
+
+    // Removing the wall clears its bits.
+    assert!(world.remove(wall));
+    assert_eq!(mask(&world, 1, 1), 0);
+    assert_eq!(world.planes_used(), 0b111);
+}

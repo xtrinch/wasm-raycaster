@@ -6,17 +6,31 @@
 // has a fixed number of stories, each one unit tall: story k runs from z = k to k + 1, and
 // its areas and segments are packed into its own layer of the grid.
 
-use crate::helpers::{footprint_cells, Cell, CollisionBox, CollisionCells, Sprite};
+use crate::helpers::{
+    footprint_cells, get_bits, has_bit_set, Cell, CollisionBox, CollisionCells, Sprite,
+};
+use crate::slab_at;
 use crate::world_helpers::*;
 #[cfg(test)]
 use serde::Deserialize;
 use std::collections::HashMap;
+
+// Plane mask bits, per cell. Bit k is set when plane k has a full surface over the cell: for
+// the ground, k = 0, its floor or road; above it, the slab between stories k - 1 and k. Bit
+// PLANE_FOOTPRINT_BIT + k is set when it has none, but walls stand under the plane there: on
+// the ground their bottoms, above it the tops of story k - 1's walls.
+pub const PLANE_FOOTPRINT_BIT: u32 = 32;
 
 pub struct World {
     size: usize,
     stories: usize,
     grid: Vec<u64>, // packed cells: a row-major size by size layer per story, ground first
     cells: Vec<CellState>, // aligned with grid
+    // For each cell (row-major, size by size), which horizontal surfaces the floor pass can draw
+    // there, one bit per plane: see PLANE_FOOTPRINT_BIT. Updated whenever a cell changes.
+    plane_masks: Vec<u64>,
+    // Every cell's plane mask ORed together: the surfaces drawn anywhere at all.
+    planes_used: u64,
     items: HashMap<u32, Item>,
     next_id: u32,
     meshes: Vec<Mesh>,
@@ -28,11 +42,15 @@ pub struct World {
 impl World {
     pub fn new(size: usize, stories: usize) -> Self {
         assert!(stories >= 1, "a world needs at least one story");
+        // Plane masks hold planes 0 to stories in 32 bits each.
+        assert!(stories <= 31, "a world has at most 31 stories");
         Self {
             size,
             stories,
             grid: vec![0; size * size * stories],
             cells: vec![CellState::default(); size * size * stories],
+            plane_masks: vec![0; size * size],
+            planes_used: 0,
             items: HashMap::new(),
             next_id: 1,
             meshes: Vec::new(),
@@ -155,6 +173,7 @@ impl World {
         for (index, pieces, value) in updates {
             self.cells[index].pieces = pieces;
             self.grid[index] = value;
+            self.update_plane_mask(index);
         }
         self.next_id += 1;
         self.items.insert(
@@ -271,6 +290,16 @@ impl World {
         &self.grid
     }
 
+    // Each cell's plane mask, row-major; see PLANE_FOOTPRINT_BIT.
+    pub fn plane_masks(&self) -> &[u64] {
+        &self.plane_masks
+    }
+
+    // The bits of every cell's plane mask together: the surfaces drawn anywhere.
+    pub fn planes_used(&self) -> u64 {
+        self.planes_used
+    }
+
     pub fn sprites_at(&self, cell: &Cell) -> &[Sprite] {
         self.sprites
             .get(cell)
@@ -330,6 +359,41 @@ impl World {
         let cell = &self.cells[index];
         self.grid[index] = encode_any_order(cell.flags, &cell.pieces)
             .expect("a cell's remaining segments always fit");
+        self.update_plane_mask(index);
+    }
+
+    // Recomputes the plane mask of the cell at a grid index (in any story's layer), with the
+    // same coverage rules the floor pass draws by, then planes_used.
+    fn update_plane_mask(&mut self, index: usize) {
+        let layer = self.size * self.size;
+        let cell = index % layer;
+        let value_in = |story: usize| {
+            if story < self.stories {
+                self.grid[story * layer + cell]
+            } else {
+                0
+            }
+        };
+        let has_walls = |value: u64| value == 1 || get_bits(value, 12) > 0;
+        let mut mask = 0u64;
+        // The ground: its floor or road over the whole cell, else wall bottoms.
+        let ground = value_in(0);
+        if has_bit_set(ground, 1) || has_bit_set(ground, 3) {
+            mask |= 1;
+        } else if has_walls(ground) {
+            mask |= 1 << PLANE_FOOTPRINT_BIT;
+        }
+        // Plane k above it: the slab over the whole cell, else the tops of story k - 1's walls.
+        for plane in 1..=self.stories {
+            let (below, above) = (value_in(plane - 1), value_in(plane));
+            if slab_at(below, above) {
+                mask |= 1 << plane;
+            } else if has_walls(below) {
+                mask |= 1 << (PLANE_FOOTPRINT_BIT as usize + plane);
+            }
+        }
+        self.plane_masks[cell] = mask;
+        self.planes_used = self.plane_masks.iter().fold(0, |used, mask| used | mask);
     }
 
     fn place_sprite(&mut self, id: u32, sprite: Sprite) -> Cell {

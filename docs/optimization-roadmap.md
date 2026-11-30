@@ -61,6 +61,55 @@ saving given is an **estimate** from reading the code, not a measurement.
    aliases. Half-size levels chosen per row by distance would help both speed and quality.
    This only matters outdoors and from above the roofs; measure those views first.
 
+5. **Draw floors per column, from the wall rays.** With many stories the floor pass is the
+   largest pass by far: about 32 ms looking down from above a 10-story tower, measured
+   natively at 1254 × 627. For each screen row it tries every horizontal surface on that
+   side of the eye, nearest first: up to two per plane (a slab's top, then bare wall tops
+   0.1 lower). Each undrawn pixel of the row is tested against each surface until something
+   draws it. Plane masks (section 4 of architecture.md) make each test cheaper and drop
+   surfaces nothing uses, but a pixel still tests every plane that has content somewhere.
+
+   The wall rays already know which surface each pixel shows. A column's ray visits cells
+   nearest first, and PR #14 tracks which of the column's pixel rows are filled. For the
+   part of a cell from distance t₀ to t₁, a surface at height h covers the rows between
+   `row(h, t₀)` and `row(h, t₁)`, where `row(h, t) = horizon + (eye − h) × width / (2 × t ×
+   depth_per_t)`, the projection walls use. The rows of that range not yet filled show that
+   surface in that cell.
+
+   How it would work, in the style of Doom's visplanes:
+   1. **Record per column.** Run the wall rays first. As a ray crosses each cell, for every
+      plane whose mask bit is set there, append the open rows the surface covers to that
+      surface's list for this column (surface = plane k and top, underside or bare wall
+      tops), then mark those rows filled. Walls, bands and edges fill rows as in PR #14.
+      Rows nothing covers by the end are sky.
+   2. **Draw per row.** Turn each surface's per-column row ranges into horizontal runs: for
+      screen row y, the columns where that surface shows form runs `x₀..x₁`. Draw each run
+      with today's loop: the distance d is constant along the row, the world point steps by
+      a fixed amount per pixel, the texture comes from the cell's flags (floor, road, roof,
+      ceiling), and the depth buffer gets d. Pixels are visited in memory order, as now.
+
+   What it saves: every pixel is shaded exactly once. No pixel tests surfaces it doesn't
+   show, and floor and ceiling pixels behind walls are never shaded, which also covers
+   item 1. The cost becomes visible pixels plus per-column bookkeeping, instead of pixels ×
+   surfaces.
+
+   What to watch:
+   - **Pass order** changes to walls, then floors. The mesh and sprite passes still test the
+     floors' depth buffer, so they keep working once floors write it before them.
+   - **Glass** must not fill rows, so surfaces behind windows still get recorded and drawn;
+     wall and door textures with transparent texels need the same care.
+   - **Half-pixel offset:** the floor pass samples pixel centres half a column over from the
+     wall rays. Leave a surface's edge row open where it begins at a cell edge, as PR #14
+     does, or record ranges from the pixel centre ray.
+   - **Memory:** one row-range list per surface per column, about 1,254 × (surfaces seen)
+     small entries per frame, reused from frame to frame rather than allocated.
+   - **Sky:** rows no surface covers can take the sky texel in the same pass (item 2).
+
+   Estimate (not measured): from tens of milliseconds to a few above tall buildings, where
+   the floor pass now dominates; little change on a single story, where few surfaces are
+   tested anyway. It builds on PR #14's per-column filled rows, so it fits only if that
+   approach is kept.
+
 ### 1.2 Meshes (up to 3.4 ms per visible character)
 
 1. **Cull whole models against the view before triangle setup.** Models are found per grid

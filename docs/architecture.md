@@ -176,6 +176,18 @@ and is empty for a story that does not exist, so reads from it return 0.
 **Packing.** Each cell is one `u64`: flags in bits 0–11 and up to three segment slots of
 four 4-bit fields each. The full layout is in the `gridMap.ts` comment.
 
+**Plane masks.** For each cell (one per `x`, `y`, not per story), `World` also keeps a `u64`
+saying which horizontal surfaces the floor pass can draw there (`World::plane_masks`):
+
+- bit k: plane k has a full surface over the cell. For the ground (k = 0) that's its floor
+  or road; for k ≥ 1, the slab between stories k − 1 and k (`slab_at`).
+- bit `PLANE_FOOTPRINT_BIT` (32) + k: there is no full surface, but walls stand under the
+  plane: on the ground their bottoms, above it the bare tops of story k − 1's walls.
+
+A cell's mask is recomputed whenever any of its story layers changes, and
+`World::planes_used` ORs all masks together. Planes go up to 31, so a world has at most 31
+stories.
+
 - `encode_any_order` tries every slot order, because only slots 0 and 1 can be windows, and
   slots 1 and 2 share one door bit.
 - `add_segment` checks every cell a segment touches before changing any of them, so a
@@ -239,6 +251,11 @@ view angle and shifted by pitch. Every pixel is written. Later passes overwrite 
 - A pixel is drawn only if the plane is nearer than what that pixel's `depth` already holds.
   Once a plane has drawn every pixel of a row, the farther planes are skipped for that row,
   so a ceiling without gaps hides the stories above it at no cost.
+- **Plane masks** (section 4) skip work that would draw nothing. Each surface has its mask
+  bits: the ground's full surface and wall bottoms; a slab's top or underside; or bare wall
+  tops. A surface whose bits no cell has (`World::planes_used`) is skipped for the whole
+  frame. Otherwise, a pixel whose cell lacks those bits is skipped after reading one mask,
+  instead of two grid cells and the texture rules.
 
 Texture selection for plane k reads the cell in story k (above the plane) and in story k − 1
 (below it):
@@ -540,7 +557,7 @@ What each pass scales with, from reading the code:
 | Pass | Scales with | Notes |
 |---|---|---|
 | Sky | pixels | Full-screen copy, mostly overwritten |
-| Floors, ceilings, roofs | pixels × planes on that side of the eye, until a row is fully drawn | One or two grid reads per undrawn pixel; footprint test on wall cells; texture fetch |
+| Floors, ceilings, roofs | pixels × surfaces on that side of the eye that some cell has, until a row is fully drawn | One plane-mask read per undrawn pixel and surface; two grid reads, a footprint test on wall cells and a texture fetch only where the cell has the surface |
 | Wall raycast | columns × DDA steps × stories × slots | `geo` segment intersection per slot; `occupied()` SipHash lookups on 1/5 of columns; rays reach farther while some story stays in view |
 | Mesh setup | triangles of visible models | about 54k triangles when both characters are visible; zero when they are not |
 | Mesh sort and bands | surviving triangles | `par_sort`, then a serial band assignment |
@@ -591,7 +608,7 @@ Run `cargo test` for these; it covers both crates. Test bodies live in
 | `tests/collision.rs` | wall slots → boxes; doors pass but support roof walking; player radius; sliding; passing over tops; no tunnelling through solids; walking out of a solid; multi-cell solids returned once; standing on solid tops |
 | `tests/rotate_view.rs` | a positive quarter turn rotates the view from -y to +x; turning right undoes turning left |
 | `tests/player.rs` | a new player is level and not hovering; walking stops at a wall; rotating turns the direction and plane together; flying hovers until landing; gravity applies when not hovering; pitch limit; levelling in whole pixels |
-| `tests/stories.rs` | placements go into their story's layer; stories past the top are rejected; upper walls block only on their story; flying through a gap and landing on the upper floor; a ceiling without a gap caps flight at its underside; a slab blocks walking into its thickness; a gap shows the slab edge beyond it; rays past a ground wall: a ceiling hides the upper story, a gap shows it, and an upper wall in front ends the ray; past a ground wall only models reaching out of the ground story are found |
+| `tests/stories.rs` | plane masks: the bits of a floored and roofed cell, a bare wall and an empty cell, and that removing the wall clears them; placements go into their story's layer; stories past the top are rejected; upper walls block only on their story; flying through a gap and landing on the upper floor; a ceiling without a gap caps flight at its underside; a slab blocks walking into its thickness; a gap shows the slab edge beyond it; rays past a ground wall: a ceiling hides the upper story, a gap shows it, and an upper wall in front ends the ray; past a ground wall only models reaching out of the ground story are found |
 | `tests/mesh.rs` | mesh depth matches sprite projection; floors hide meshes; walls, glass and meshes composite by depth; nearer triangle wins regardless of order; near-plane clipping; footprint cell registration; only models in cells the rays reach are found (through the real `draw_walls_raycast`) |
 | `tests/snapshots.rs` | the full `render`, natively, with procedural textures, compared with reference PNGs in `tests/snapshots/`: walls with a door and a window; a sprite behind glass; a mesh; a roof seen from above while pitched down; a two-story house from the road; the upper story seen from inside a gap in its floor; the ground story seen down through that gap. Each scene renders twice to catch nondeterminism from the threads. `UPDATE_SNAPSHOTS=1 cargo test snapshot` regenerates the references; a mismatch writes `<name>.actual.png` next to the reference |
 | `src/tests/texture_type.rs` (game) | the JS `TextureType` and the engine's have the same variants and values |
