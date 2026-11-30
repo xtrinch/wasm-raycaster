@@ -46,16 +46,17 @@ export function buildLevel(): WasmWorld {
     area({ x: 11, y: 2, w: 1, h: 1, road: true }),
     area({ x: 8, y: 5, w: 4, h: 2, road: true }),
     area({ x: 3, y: 9, w: 1, h: 1, road: true }),
-    // The gap in the ceiling just ahead of the player start, up into the upper story.
-    area({ x: 3, y: 3, w: 2, h: 1, floor: true }),
-    // Stairs along the gap's north side, climbing east from x 3 to the upper floor at x 5:
-    // twenty steps of 0.05 (15 cm). The 0.2 left beside them keeps the player start clear.
-    stairs({ from: { x: 3, y: 3 }, to: { x: 5, y: 3.8 }, up: "east" }),
+    // The gap in the ceiling up into the upper story, cells (6, 3) and (6, 4), two cells east
+    // of the player start.
+    area({ x: 6, y: 3, w: 1, h: 2, floor: true }),
+    // Stairs filling the gap, 1 (3 m) wide, climbing south from y 3 to the upper floor at y 5:
+    // twenty steps of 0.05 (15 cm). They start a cell south of the north wall.
+    stairs({ from: { x: 6, y: 3 }, to: { x: 7, y: 5 }, up: "south" }),
 
     // Upper story over the west part of the building: x 2-8, y 2-7, with the same gap in
     // its floor. Its east door opens onto the ground story's roof.
     area({ x: 2, y: 2, w: 6, h: 5, floor: true, ceiling: true, story: 1 }),
-    area({ x: 3, y: 3, w: 2, h: 1, ceiling: true, story: 1 }),
+    area({ x: 6, y: 3, w: 1, h: 2, ceiling: true, story: 1 }),
     wall({ x: 2, y: 2, direction: "north", length: 2, story: 1 }),
     window({ x: 4, y: 2, direction: "north", length: 1, story: 1 }),
     wall({ x: 5, y: 2, direction: "north", length: 3, story: 1 }),

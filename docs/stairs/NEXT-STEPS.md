@@ -7,7 +7,7 @@ steps per cell, and drawing many short walls would multiply the sprite pass's pe
 The previous prototype is saved on `stairs-roof-prototype`.
 
 ```ts
-stairs({ from: { x: 3, y: 3 }, to: { x: 5, y: 3.8 }, up: "east" })
+stairs({ from: { x: 6, y: 3 }, to: { x: 7, y: 5 }, up: "south" })
 ```
 
 `from` and `to` are opposite corners of the footprint (multiples of 0.1), `up` is the

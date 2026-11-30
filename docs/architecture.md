@@ -225,9 +225,9 @@ because any cell with segments also has its count bits set.
 See [section 6](#6-visibility-what-is-already-culled).
 
 The level's upper story covers the west part of the building, x 2–8 and y 2–7. The gap in the
-ground story's ceiling just ahead of the spawn point, cells (3, 3) and (4, 3), leads up into
-it, and its east door opens onto the ground story's roof. Stairs fill the gap's north part,
-x 3–5 and y 3–3.8, climbing east to the upper floor in twenty steps of 0.05.
+ground story's ceiling two cells east of the spawn point, cells (6, 3) and (6, 4), leads up
+into it, and its east door opens onto the ground story's roof. Stairs fill the gap, x 6–7 and
+y 3–5, climbing south to the upper floor in twenty steps of 0.05.
 
 ## 5. Rendering pipeline
 

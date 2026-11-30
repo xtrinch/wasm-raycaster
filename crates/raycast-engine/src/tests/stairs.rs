@@ -31,7 +31,7 @@ fn stairs(from: (f64, f64), to: (f64, f64), up: Compass, story: usize) -> Stairs
 }
 
 // Two stories indoors over an 8 by 8 grid; with a gap, cells (2, 3) and (3, 3) have no slab
-// between them, like the level's gap over the stairs.
+// between them, for stairs to climb through.
 fn two_stories(gap: bool) -> World {
     let mut world = World::new(8, 2);
     world.add(area(0, 0, 8, 8, true, true, 0)).unwrap();
@@ -43,9 +43,9 @@ fn two_stories(gap: bool) -> World {
     world
 }
 
-// The level's stairs, scaled down: from (2, 3) to (4, 3.8), climbing east through the gap to
-// the upper floor at x = 4. Twenty steps of 0.05.
-fn level_stairs() -> Stairs {
+// Stairs from (2, 3) to (4, 3.8), climbing east through the gap to the upper floor at x = 4.
+// Twenty steps of 0.05.
+fn gap_stairs() -> Stairs {
     stairs((2.0, 3.0), (4.0, 3.8), Compass::East, 0)
 }
 
@@ -84,7 +84,7 @@ fn close(a: f32, b: f32) -> bool {
 #[test]
 fn stairs_are_a_model_with_one_box_per_step() {
     let mut world = two_stories(true);
-    let id = world.add(Placement::Stairs(level_stairs())).unwrap();
+    let id = world.add(Placement::Stairs(gap_stairs())).unwrap();
     assert_eq!(world.models_at(&(2, 3)), &[id]);
     assert_eq!(world.models_at(&(3, 3)), &[id]);
     assert_eq!(world.model_heights(id), Some((0.0, 1.0)));
@@ -200,7 +200,7 @@ fn stairs_that_do_not_fit_are_rejected_and_change_nothing() {
 #[test]
 fn walking_up_the_stairs_reaches_the_upper_floor() {
     let mut world = two_stories(true);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     let mut player = facing_east(1.5, 3.4, 0.0);
     let heights = walk_frames(&mut player, &world, FRAME_WALK, |p| p.x() > 4.6);
     assert!(player.x() > 4.6, "stopped at x = {}", player.x());
@@ -216,7 +216,7 @@ fn walking_up_the_stairs_reaches_the_upper_floor() {
 #[test]
 fn walking_down_the_stairs_keeps_the_feet_on_the_steps() {
     let mut world = two_stories(true);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     let mut player = facing_west(4.6, 3.4, 1.0);
     let heights = walk_frames(&mut player, &world, FRAME_WALK, |p| p.x() < 1.5);
     assert!(player.x() < 1.5, "stopped at x = {}", player.x());
@@ -232,7 +232,7 @@ fn walking_down_the_stairs_keeps_the_feet_on_the_steps() {
 #[test]
 fn the_side_of_the_stairs_blocks_walking() {
     let mut world = two_stories(true);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     // Facing north (-y) at the stairs' middle, towards their side at y = 3.8.
     let mut player = Player::new(3.0, 4.5, 0.0, 0.0, -1.0, -1.1, 0.0);
     walk_frames(&mut player, &world, FRAME_WALK, |_| false);
@@ -248,7 +248,7 @@ fn the_side_of_the_stairs_blocks_walking() {
 fn a_low_ceiling_stops_the_climb() {
     // No gap: the ground story's ceiling, at 0.9, covers the stairs.
     let mut world = two_stories(false);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     let mut player = facing_east(1.5, 3.4, 0.0);
     walk_frames(&mut player, &world, FRAME_WALK, |_| false);
     let highest = 1.0 - SLAB_THICKNESS - EYE_HEIGHT - 0.01;
@@ -260,7 +260,7 @@ fn a_low_ceiling_stops_the_climb() {
 #[test]
 fn one_long_step_climbs_one_step_at_a_time() {
     let mut world = two_stories(true);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     // A slow frame's step of 0.6 from just before the stairs.
     let mut player = facing_east(1.7, 3.4, 0.0);
     player.walk(0.6, &world);
@@ -272,7 +272,7 @@ fn one_long_step_climbs_one_step_at_a_time() {
 #[test]
 fn flying_down_onto_the_stairs_lands_on_a_step() {
     let mut world = two_stories(true);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     let mut player = facing_east(3.05, 3.4, 0.9);
     player.fly(-1.0, FRAME_FALL, &world);
     // Within the player's radius the highest step is the thirteenth, from 3.2 to 3.3.
@@ -283,7 +283,7 @@ fn flying_down_onto_the_stairs_lands_on_a_step() {
 #[test]
 fn hovering_feet_do_not_follow_the_steps_down() {
     let mut world = two_stories(true);
-    world.add(Placement::Stairs(level_stairs())).unwrap();
+    world.add(Placement::Stairs(gap_stairs())).unwrap();
     let mut player = facing_west(4.6, 3.4, 1.0);
     player.fly(0.0, FRAME_FALL, &world);
     player.walk(1.0, &world);
