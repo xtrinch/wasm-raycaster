@@ -69,9 +69,9 @@ fn wall_slots_become_world_boxes() {
     let boxes: Vec<CollisionBox> = wall_boxes(NORTH_WALL, 1, 1, 0).collect();
     assert_eq!(boxes.len(), 1);
     let b = boxes[0];
-    // Walls stop one slab thickness under their story's top.
+    // Walls reach their story's top, which their slab caps fill.
     assert_eq!((b.min_x, b.max_x), (1.0, 2.0));
-    assert!((b.top - (1.0 - SLAB_THICKNESS)).abs() < 1e-6);
+    assert!((b.top - 1.0).abs() < 1e-6);
     assert!((b.min_y - 1.0).abs() < 1e-6 && (b.max_y - 1.1).abs() < 1e-6);
     // A full-cell block is one box covering the cell.
     let full: Vec<CollisionBox> = wall_boxes(1, 2, 0, 0).collect();

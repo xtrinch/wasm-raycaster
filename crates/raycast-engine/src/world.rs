@@ -18,7 +18,8 @@ use std::collections::HashMap;
 // Plane mask bits, per cell. Bit k is set when plane k has a full surface over the cell: for
 // the ground, k = 0, its floor or road; above it, the slab between stories k - 1 and k. Bit
 // PLANE_FOOTPRINT_BIT + k is set when it has none, but walls stand under the plane there: on
-// the ground their bottoms, above it the tops of story k - 1's walls.
+// the ground their bottoms, above it the tops of story k - 1's walls, whose slab caps reach
+// the plane.
 pub const PLANE_FOOTPRINT_BIT: u32 = 32;
 
 pub struct World {

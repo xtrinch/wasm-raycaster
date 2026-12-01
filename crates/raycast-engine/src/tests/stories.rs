@@ -325,7 +325,7 @@ fn wall_hits(world: &World, y: f32, south: bool) -> Vec<(i32, i32, f32)> {
 }
 
 #[test]
-fn every_wall_ends_a_slab_thickness_under_its_story_top_with_a_band_where_a_slab_touches_it() {
+fn every_wall_reaches_its_story_top_with_a_slab_cap_that_shows_from_open_air() {
     // A roofed room over rows 3 to 5, open air over rows 0 to 2, and its north wall at
     // y = 2.9 to 3, in the open-air cells.
     let world = build(
@@ -337,18 +337,18 @@ fn every_wall_ends_a_slab_thickness_under_its_story_top_with_a_band_where_a_slab
             wall(0.0, 2.9, 6.0, 0),
         ],
     );
-    let short_wall = (TextureType::WALL as i32, 90, 0.0);
-    let edge = (TextureType::ROOF as i32, 10, 1.0 - SLAB_THICKNESS);
-    // From inside it ends at the ceiling; from outside the slab's edge shows above it.
-    assert_eq!(wall_hits(&world, 4.5, false), vec![short_wall]);
-    assert_eq!(wall_hits(&world, 0.5, true), vec![short_wall, edge]);
-    // A wall no slab touches is just as tall, with no band.
+    let face = (TextureType::WALL as i32, 90, 0.0);
+    let cap = (TextureType::ROOF as i32, 10, 1.0 - SLAB_THICKNESS);
+    // From inside the face ends at the ceiling; from outside the slab cap shows above it.
+    assert_eq!(wall_hits(&world, 4.5, false), vec![face]);
+    assert_eq!(wall_hits(&world, 0.5, true), vec![face, cap]);
+    // A wall with no slab near it is capped all the same.
     let garden = build(
         6,
         1,
         &[area(0, 0, 6, 6, true, false, 0), wall(0.0, 2.9, 6.0, 0)],
     );
-    assert_eq!(wall_hits(&garden, 0.5, true), vec![short_wall]);
+    assert_eq!(wall_hits(&garden, 0.5, true), vec![face, cap]);
 }
 
 #[test]
@@ -403,8 +403,9 @@ fn a_standalone_pillar_is_as_tall_as_every_wall_and_its_top_holds_the_player() {
             story: 0,
         })],
     );
-    let wall_top = 1.0 - SLAB_THICKNESS;
-    let mut player = player_at(1.5, 1.5, 1.0);
+    // Its slab cap reaches the story's top.
+    let wall_top = 1.0;
+    let mut player = player_at(1.5, 1.5, 1.5);
     player.move_vertical(-0.5, 0.1, &world);
     assert!((player.z() - wall_top).abs() < 1e-6, "z = {}", player.z());
     // Beside it, walking into it at the ground is blocked; above its top it is not.
@@ -434,7 +435,7 @@ fn plane_masks_say_which_surfaces_each_cell_has() {
 
     // Ground floor, the slab at height 1 and the roof at height 2.
     assert_eq!(mask(&world, 0, 0), 0b111);
-    // The wall's bottom on the ground and its bare top under plane 1.
+    // The wall's bottom on the ground and its slab-capped top at plane 1.
     assert_eq!(mask(&world, 1, 1), footprint(0) | footprint(1));
     assert_eq!(mask(&world, 2, 2), 0);
     assert_eq!(world.planes_used(), 0b111 | footprint(0) | footprint(1));

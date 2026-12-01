@@ -211,7 +211,7 @@ pub fn raycast_column(
     // The eye's story's first wall or door hides the rest of that story; the ray continues
     // through the other stories to find walls visible over, under or beyond it. Above the top
     // story there is no eye's story.
-    let eye_story = position.eye_story().filter(|&story| story < stories);
+    let eye_story = Some(position.eye_story()).filter(|&story| story < stories);
     let mut occupied_cells: Vec<(Cell, BlockedHeights)> = Vec::new();
     let mut segment_hits: SmallVec<[Sprite; 4]> = SmallVec::new();
 
@@ -637,29 +637,13 @@ pub fn raycast_column(
                                         )
                                     }
                                 };
-                                // Whether a slab touches the wall: over its own cell, or over
-                                // any cell it borders, across its thickness or at its ends.
-                                let (across, along) = (
-                                    [offset1, offset1 + thickness],
-                                    [offset_secondary, offset_secondary + depth],
-                                );
-                                let ([x0, x1], [y0, y1]) = if is_east {
-                                    (across, along)
-                                } else {
-                                    (along, across)
-                                };
-                                let touches_slab = slab_in((map_x, map_y))
-                                    || (x0 <= 0.001 && slab_in((map_x - 1, map_y)))
-                                    || (x1 >= 0.999 && slab_in((map_x + 1, map_y)))
-                                    || (y0 <= 0.001 && slab_in((map_x, map_y - 1)))
-                                    || (y1 >= 0.999 && slab_in((map_x, map_y + 1)));
                                 let wall = Sprite {
                                     x: local_intersection_coord.x,
                                     y: local_intersection_coord.y,
                                     angle: 0,
-                                    // Every wall, door and window ends one slab thickness under
-                                    // its story's top.
-                                    height: WALL_HEIGHT_PERCENT,
+                                    // Every wall's, door's and window's face ends one slab
+                                    // thickness under its story's top, under its slab cap.
+                                    height: WALL_FACE_PERCENT,
                                     r#type: texture_type as i32,
                                     column: column as u32,
                                     distance: local_distance,
@@ -669,15 +653,16 @@ pub fn raycast_column(
                                     fract,
                                     z: story as f32,
                                 };
-                                // Seen from open air, a slab touching the wall shows its edge
-                                // above it as a band.
+                                // Every wall reaches its story's top, so a slab caps it. Seen
+                                // from open air, the cap shows above the face as a band; from
+                                // under a slab, the ceiling meets the face instead.
                                 let front = (
                                     (local_intersection_coord.x - ray_dir_x * step_back).floor()
                                         as i32,
                                     (local_intersection_coord.y - ray_dir_y * step_back).floor()
                                         as i32,
                                 );
-                                if touches_slab && !slab_in(front) {
+                                if !slab_in(front) {
                                     segment_hits.push(Sprite {
                                         height: (SLAB_THICKNESS * 100.0).round() as i32,
                                         r#type: TextureType::ROOF as i32,
@@ -944,18 +929,17 @@ impl Position {
         self.z + EYE_HEIGHT
     }
 
-    // The story the eyes are in, whose walls hide the rest of it; None while the eyes are above
-    // that story's walls' tops, where its walls hide nothing behind them.
-    pub fn eye_story(&self) -> Option<usize> {
-        let eye = self.eye();
-        let story = eye.floor().max(0.0);
-        (eye - story < 1.0 - SLAB_THICKNESS).then_some(story as usize)
+    // The story the eyes are in, whose walls hide the rest of it: walls reach their story's
+    // top, so the eyes are never above them.
+    pub fn eye_story(&self) -> usize {
+        self.eye().floor().max(0.0) as usize
     }
 }
 
-// Walls, doors and windows all stop one slab thickness under their story's top, slab or not:
-// 0.9 of a story, as a sprite height in percent of one story.
-const WALL_HEIGHT_PERCENT: i32 = 90;
+// Every wall reaches its story's top: its face, textured as a wall, door or window, stops one
+// slab thickness under it, and a slab caps the rest, slab above it or not. The face is 0.9
+// of a story, as a sprite height in percent of one story.
+const WALL_FACE_PERCENT: i32 = 90;
 
 #[inline(never)]
 pub fn draw_ceiling_floor_raycast(
@@ -1027,25 +1011,19 @@ pub fn draw_ceiling_floor_raycast(
             // Plane h is the floor of story h and the ceiling of story h - 1; the ground is 0.
             // Below the horizon only planes under the eye show, nearest first going down;
             // above it only planes over the eye, nearest first going up. Looking down, each
-            // plane shows its slab's top and then, one slab thickness lower, the tops of walls
-            // no slab covers; looking up, its slab's underside. The ground has only its top.
+            // plane shows its slab's top and the tops of the walls under it, which reach it;
+            // looking up, its slab's underside. The ground has only its top.
             let looking_down = p > 0.0;
-            for index in 0..2 * (stories + 1) {
+            for index in 0..=stories {
                 if drawn == width as usize {
                     break;
                 }
-                let plane = if looking_down {
-                    stories - index / 2
-                } else {
-                    index / 2
-                };
+                let plane = if looking_down { stories - index } else { index };
                 let is_ground = plane == 0;
-                let second = index % 2 == 1;
-                if (is_ground && (second || !looking_down)) || (second && !looking_down) {
+                if is_ground && !looking_down {
                     continue;
                 }
-                let wall_tops = looking_down && second;
-                let surface_height = if looking_down && !wall_tops {
+                let surface_height = if looking_down {
                     plane as f32
                 } else {
                     plane as f32 - SLAB_THICKNESS
@@ -1056,11 +1034,12 @@ pub fn draw_ceiling_floor_raycast(
                     continue;
                 }
                 // The plane mask bits of cells where this surface can draw anything: the ground's
-                // floor, road or wall bottoms; a slab's top or underside; or bare wall tops.
+                // floor, road or wall bottoms; a slab's top and the wall tops under the plane; or
+                // a slab's underside.
                 let surface_bits: u64 = if is_ground {
                     1 | 1 << PLANE_FOOTPRINT_BIT
-                } else if wall_tops {
-                    1 << (PLANE_FOOTPRINT_BIT as usize + plane)
+                } else if is_floor {
+                    1 << plane | 1 << (PLANE_FOOTPRINT_BIT as usize + plane)
                 } else {
                     1 << plane
                 };
@@ -1122,20 +1101,16 @@ pub fn draw_ceiling_floor_raycast(
                                 (world_y & (FIXED_ONE as i64 - 1)) as f32 / FIXED_ONE as f32,
                             )
                         };
-                        let tex = if wall_tops {
-                            // The top of a wall below the plane, where no slab covers it.
-                            (!has_ceiling && !has_floor && !has_road && on_wall(below_value))
-                                .then_some(&roof_texture_data)
-                        } else if is_floor {
+                        let tex = if is_floor {
                             // Seen from above: the upper story's floor, else the lower story's
-                            // roof.
+                            // roof, else the slab caps of the lower story's walls.
                             if has_road {
                                 Some(&road_texture_data)
                             } else if has_floor {
                                 Some(&floor_texture_data)
                             } else if is_ground {
                                 on_wall(value).then_some(&floor_texture_data)
-                            } else if has_ceiling {
+                            } else if has_ceiling || on_wall(below_value) {
                                 Some(&roof_texture_data)
                             } else {
                                 None
@@ -2020,9 +1995,9 @@ fn highest_feet_under(ceiling: f32) -> f32 {
 }
 
 // What is solid at plane h, the floor of story h and the ceiling or roof of story h - 1, at
-// world x/y, as its underside and top heights: a slab over the cell, one slab thick under the
-// plane; or else the top of a wall below the plane, one slab thickness under it, and the
-// bottom of a wall above it, at the plane. The floor pass draws the same coverage.
+// world x/y, as its underside and top heights: a slab over the cell, or a wall below the plane
+// with its slab cap, one slab thick under the plane; or else the bottom of a wall above it, at
+// the plane. The floor pass draws the same coverage.
 fn plane_cover_at(plane: usize, x: f32, y: f32, grid: &[u64], size: usize) -> Option<(f32, f32)> {
     let (cell_x, cell_y) = (x.floor() as i32, y.floor() as i32);
     let value_in =
@@ -2030,16 +2005,12 @@ fn plane_cover_at(plane: usize, x: f32, y: f32, grid: &[u64], size: usize) -> Op
     let (below, above) = (value_in(plane as i32 - 1), value_in(plane as i32));
     let (local_x, local_y) = (x - x.floor(), y - y.floor());
     let height = plane as f32;
-    if slab_at(below, above) {
-        return Some((height - SLAB_THICKNESS, height));
-    }
-    let wall_top = inside_wall_footprint(below, local_x, local_y);
-    let wall_bottom = inside_wall_footprint(above, local_x, local_y);
-    match (wall_top, wall_bottom) {
-        (true, true) => Some((height - SLAB_THICKNESS, height)),
-        (true, false) => Some((height - SLAB_THICKNESS, height - SLAB_THICKNESS)),
-        (false, true) => Some((height, height)),
-        (false, false) => None,
+    if slab_at(below, above) || inside_wall_footprint(below, local_x, local_y) {
+        Some((height - SLAB_THICKNESS, height))
+    } else if inside_wall_footprint(above, local_x, local_y) {
+        Some((height, height))
+    } else {
+        None
     }
 }
 
@@ -2053,8 +2024,8 @@ pub const STEP_UP: f32 = 0.1;
 // a slow frame still climbs or descends stairs one step at a time.
 const WALK_SUBSTEP: f32 = 0.05;
 
-// Walls and windows of one cell in one story as world boxes from the story's floor to their
-// tops, one slab thickness under the story's top; doors stay passable.
+// Walls and windows of one cell in one story as world boxes from the story's floor to its top,
+// which their slab caps reach; doors stay passable.
 fn wall_boxes(
     value: u64,
     cell_x: i32,
@@ -2071,7 +2042,7 @@ fn wall_boxes(
             max_x: x + r[2],
             max_y: y + r[3],
             bottom: story as f32,
-            top: story as f32 + 1.0 - SLAB_THICKNESS,
+            top: story as f32 + 1.0,
         })
 }
 
