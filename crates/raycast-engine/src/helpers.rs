@@ -97,7 +97,7 @@ pub fn footprint_cells(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Vec<Ce
 }
 
 // An obstacle for movement in world units: an axis-aligned footprint and its bottom and top
-// heights. Walls, windows and solid models all collide as these boxes.
+// heights. Walls, windows, slabs and colliding models all collide as these boxes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionBox {
     pub min_x: f32,
@@ -108,11 +108,23 @@ pub struct CollisionBox {
     pub top: f32,
 }
 
-// What blocks movement besides the walls and windows decoded from the grid: solid models,
-// kept by the world under their ids.
+// What blocks movement besides the walls and windows decoded from the grid: the collision
+// boxes of models, kept by the world under their model ids. A model may have several boxes,
+// such as one per step of a flight of stairs.
 pub struct CollisionCells {
-    boxes: HashMap<u32, CollisionBox>,
-    cells: HashMap<Cell, Vec<u32>>, // ids of the boxes touching each cell
+    boxes: HashMap<u32, Vec<CollisionBox>>,
+    cells: HashMap<Cell, Vec<u32>>, // ids whose boxes touch each cell
+}
+
+// The cells any of the boxes touch, each once.
+fn cells_of(boxes: &[CollisionBox]) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = boxes
+        .iter()
+        .flat_map(|b| footprint_cells(b.min_x, b.min_y, b.max_x, b.max_y))
+        .collect();
+    cells.sort_unstable();
+    cells.dedup();
+    cells
 }
 
 impl CollisionCells {
@@ -123,20 +135,20 @@ impl CollisionCells {
         }
     }
 
-    // Registers the box in every cell it touches, replacing any box with the same id.
-    pub fn insert(&mut self, id: u32, solid: CollisionBox) {
+    // Registers the boxes under the id in every cell they touch, replacing the id's old boxes.
+    pub fn insert(&mut self, id: u32, boxes: Vec<CollisionBox>) {
         self.remove(id);
-        self.boxes.insert(id, solid);
-        for cell in footprint_cells(solid.min_x, solid.min_y, solid.max_x, solid.max_y) {
+        for cell in cells_of(&boxes) {
             self.cells.entry(cell).or_default().push(id);
         }
+        self.boxes.insert(id, boxes);
     }
 
     pub fn remove(&mut self, id: u32) {
-        let Some(solid) = self.boxes.remove(&id) else {
+        let Some(boxes) = self.boxes.remove(&id) else {
             return;
         };
-        for cell in footprint_cells(solid.min_x, solid.min_y, solid.max_x, solid.max_y) {
+        for cell in cells_of(&boxes) {
             if let Some(ids) = self.cells.get_mut(&cell) {
                 ids.retain(|&other| other != id);
                 if ids.is_empty() {
@@ -146,7 +158,8 @@ impl CollisionCells {
         }
     }
 
-    // Each box touching the cells from first to last, inclusive, listed once in id order.
+    // The boxes of every id with a box touching the cells from first to last, inclusive; each
+    // id's boxes are listed once, in id order.
     pub fn boxes_in(&self, first: Cell, last: Cell) -> Vec<CollisionBox> {
         let mut ids: Vec<u32> = (first.1..=last.1)
             .flat_map(|y| (first.0..=last.0).map(move |x| (x, y)))
@@ -156,8 +169,20 @@ impl CollisionCells {
             .collect();
         ids.sort_unstable();
         ids.dedup();
-        ids.into_iter().map(|id| self.boxes[&id]).collect()
+        ids.into_iter()
+            .flat_map(|id| self.boxes[&id].iter().copied())
+            .collect()
     }
+}
+
+// What movement reads from the world: every story's grid layer and the models' collision
+// boxes. World::terrain gives the game's; tests can build one from a bare grid.
+#[derive(Clone, Copy)]
+pub struct Terrain<'a> {
+    pub grid: &'a [u64], // every story's layer, ground first
+    pub size: usize,
+    pub stories: usize,
+    pub solids: &'a CollisionCells,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]

@@ -84,7 +84,7 @@ export class Player {
     if (controls.left) this.wasmPlayer.rotate(0.8 * Math.PI * frameTime);
     else if (controls.right) this.wasmPlayer.rotate(-0.8 * Math.PI * frameTime);
 
-    // Rust stops the move at walls, windows and solid models.
+    // Rust stops the move at walls, windows and colliding models, and climbs steps.
     if (controls.forward) this.wasmPlayer.walk(3 * frameTime, map.world);
     else if (controls.backward) this.wasmPlayer.walk(-3 * frameTime, map.world);
 

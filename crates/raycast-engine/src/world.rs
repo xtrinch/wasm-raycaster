@@ -1,4 +1,4 @@
-// The level, kept in Rust: areas, walls, doors, windows, pillars, sprites and models, each
+// The level, kept in Rust: areas, walls, doors, windows, pillars, sprites, models and stairs, each
 // added with an id so it can be removed or moved while the game runs. Every edit re-encodes
 // only the cells it touches into the packed grid that rendering and movement read; the bit
 // layout is documented in gridMap.ts. Positions are world units (one cell is 1 by 1);
@@ -7,10 +7,10 @@
 // its areas and segments are packed into its own layer of the grid.
 
 use crate::helpers::{
-    footprint_cells, get_bits, has_bit_set, Cell, CollisionBox, CollisionCells, Sprite,
+    footprint_cells, get_bits, has_bit_set, Cell, CollisionCells, Sprite, Terrain,
 };
-use crate::slab_at;
 use crate::world_helpers::*;
+use crate::{slab_at, STEP_UP};
 #[cfg(test)]
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -37,7 +37,7 @@ pub struct World {
     meshes: Vec<Mesh>,
     sprites: HashMap<Cell, CellSprites>, // sprites standing in each cell
     models: HashMap<Cell, Vec<u32>>,     // ids of the models whose footprint touches each cell
-    solids: CollisionCells,              // boxes of solid models, by model id
+    solids: CollisionCells,              // collision boxes of models, by model id
 }
 
 impl World {
@@ -68,6 +68,7 @@ impl World {
             Placement::Segment(segment) => self.add_segment(segment),
             Placement::Sprite(placement) => Ok(self.add_sprite(placement)),
             Placement::Model(model) => self.add_model(model),
+            Placement::Stairs(stairs) => self.add_stairs(stairs),
         }
     }
 
@@ -228,6 +229,57 @@ impl World {
         Ok(id)
     }
 
+    // Builds a flight of stairs as a model with surface collision, so it is drawn, culled,
+    // removed and moved like any model, and its steps collide as their own boxes. Returns the
+    // model's id. Nothing changes unless the stairs fit the grid and their steps are no higher
+    // than the feet climb by walking (STEP_UP), so the run must be at least one story high.
+    pub fn add_stairs(&mut self, stairs: Stairs) -> Result<u32, String> {
+        let what = format!("stairs from ({}, {})", stairs.from.x, stairs.from.y);
+        let corner = |point: Point| -> Result<(i64, i64), String> {
+            let position = format!("{what} corner");
+            Ok((tenths(point.x, &position)?, tenths(point.y, &position)?))
+        };
+        let (from, to) = (corner(stairs.from)?, corner(stairs.to)?);
+        let (min, max) = (
+            (from.0.min(to.0), from.1.min(to.1)),
+            (from.0.max(to.0), from.1.max(to.1)),
+        );
+        if min.0 == max.0 || min.1 == max.1 {
+            return Err(format!("{what} need a footprint with an area"));
+        }
+        // Every cell the footprint touches must be in the grid, on a story that exists.
+        for (x, y) in [min, (max.0 - 1, max.1 - 1)] {
+            self.index(x.div_euclid(10), y.div_euclid(10), stairs.story, &what)?;
+        }
+        let run = match stairs.up {
+            Compass::East | Compass::West => max.0 - min.0,
+            Compass::North | Compass::South => max.1 - min.1,
+        };
+        // One step per tenth of the run, together rising one story.
+        if 1.0 / run as f32 > STEP_UP + 1e-6 {
+            return Err(format!(
+                "{what} have {run} steps of {:.3}; steps are at most {STEP_UP} high, so the run \
+                 needs at least {} steps (a length of {})",
+                1.0 / run as f32,
+                (1.0 / STEP_UP).ceil(),
+                (1.0 / STEP_UP).ceil() / 10.0
+            ));
+        }
+        // Like any added mesh, it stays in the mesh list if the stairs are removed.
+        let mesh = self.add_mesh(stairs_mesh(min, max, stairs.up));
+        self.add_model(Model {
+            mesh,
+            x: (min.0 + max.0) as f64 / 20.0,
+            y: (min.1 + max.1) as f64 / 20.0,
+            z: stairs.story as f64,
+            scale: 1.0,
+            height: None,
+            angle: 0.0,
+            color: stairs.color,
+            collision: ModelCollision::Surface,
+        })
+    }
+
     // Removes any placement but an area; false if the id is unknown.
     pub fn remove(&mut self, id: u32) -> bool {
         let Some(item) = self.items.remove(&id) else {
@@ -338,6 +390,16 @@ impl World {
         &self.solids
     }
 
+    // What movement collides with and stands on.
+    pub fn terrain(&self) -> Terrain<'_> {
+        Terrain {
+            grid: &self.grid,
+            size: self.size,
+            stories: self.stories,
+            solids: &self.solids,
+        }
+    }
+
     fn index(&self, x: i64, y: i64, story: usize, what: &str) -> Result<usize, String> {
         let size = self.size as i64;
         if x < 0 || y < 0 || x >= size || y >= size {
@@ -420,18 +482,8 @@ impl World {
         for cell in footprint_cells(min_x, min_y, max_x, max_y) {
             self.models.entry(cell).or_default().push(id);
         }
-        if placed.model.solid {
-            self.solids.insert(
-                id,
-                CollisionBox {
-                    min_x,
-                    min_y,
-                    max_x,
-                    max_y,
-                    bottom: placed.model.z as f32,
-                    top: placed.top,
-                },
-            );
+        if !placed.collision.is_empty() {
+            self.solids.insert(id, placed.collision.clone());
         }
     }
 

@@ -11,7 +11,7 @@ Related documents:
 - [optimization-roadmap.md](optimization-roadmap.md): proposed CPU optimizations ranked by
   the measured pass timings in [section 10](#10-cost-model), the plan for the engine crate,
   and the WebGPU plan.
-- [stairs/NEXT-STEPS.md](stairs/NEXT-STEPS.md): the plan for wall heights and stairs.
+- [stairs/NEXT-STEPS.md](stairs/NEXT-STEPS.md): the plan for stairs, done and remaining.
 - The packed grid bit layout is documented once, in the comment in
   `packages/app/src/vector-game/game/gridMap.ts`. It is not repeated here.
 
@@ -51,7 +51,8 @@ crates/raycast-engine/       the engine crate: no wasm-bindgen, builds on stable
                              texture maps, Background, fixed-point helpers
   src/line_intersection.rs   copy of the line_intersection crate (segment/ray tests)
   src/tests/                 test bodies, included by #[path] from the files above
-    collision.rs, mesh.rs, player.rs, rotate_view.rs, stories.rs, world.rs, snapshots.rs,
+    collision.rs, mesh.rs, player.rs, rotate_view.rs, stairs.rs, stories.rs, world.rs,
+    snapshots.rs,
     fixtures/level.json,
     snapshots/*.png          reference frames for snapshots.rs
 
@@ -84,8 +85,8 @@ docs/                        this file, models.md, optimization-roadmap.md, stai
   Plane k is the boundary between story k − 1 and story k; plane 0 is the ground. Every roof
   and ceiling is a slab one thin wall thick (`SLAB_THICKNESS`, 0.1) that fills the top of the
   story below its plane: its top, the floor or roof, is at z = k and its underside, the
-  ceiling, at k − 0.1. Players move between stories only by flying through gaps in those
-  slabs; there are no stairs yet.
+  ceiling, at k − 0.1. Players move between stories by climbing stairs through gaps in those
+  slabs, or by flying through the gaps.
 - **Eye height** is `z + EYE_HEIGHT` (0.55). `move_vertical` and the renderers all use it.
 - **Scale.** The level treats one world unit as 3 m: a 0.9 ceiling is 2.7 m, the eyes are
   at 1.65 m, the women (1.78 m) are 0.59 tall, and furniture modelled in metres is scaled by
@@ -167,7 +168,26 @@ geometry. `WasmWorld` in the game crate's `src/lib.rs` wraps it for JavaScript.
 | `area` | floor, ceiling and road flags on whole cells; later areas overwrite earlier ones | neither (`add` returns id 0) |
 | `segment` (wall, door, window; `pillar` is a square wall) | split into per-cell `Piece`s, packed into grid slots | remove only |
 | `sprite` | `Sprite` in `sprites[cell]` | remove and move |
-| `model` | baked world-space triangles in `items[id]`, id listed in `models[cell]` for every footprint cell, plus a `CollisionBox` if `solid` | remove and move |
+| `model` | baked world-space triangles in `items[id]`, id listed in `models[cell]` for every footprint cell, plus its collision boxes (`collision`: `none`, `box` or `surface`) | remove and move |
+| `stairs` | a model that `World` builds: a generated mesh with `surface` collision, one box per step | remove and move, as a model |
+
+**Models' collision** (`ModelCollision`, set in `bake_model`): `none` draws only; `box` is the
+footprint up to the top, as one box; `surface` samples the placed triangles every
+`SURFACE_STEP` (0.1, the grid precision) over the world grid. Over each 0.1 square it takes the
+highest triangle point above the square's centre, and makes a box from the model's bottom up
+to it; squares of equal height next to each other merge into one box. Vertical triangles have
+no top and are skipped. `CollisionCells` keeps every box of a model under its id.
+
+**Stairs** (`stairs({ from, to, up, story })`): `from` and `to` are opposite corners of the
+footprint, in multiples of 0.1, and `up` is the compass direction they climb (`north` is −y,
+`east` +x). `add_stairs` makes one step per 0.1 of the run, each rising one story divided by
+the number of steps, from the story's floor to the floor above. `stairs_mesh` builds each
+step's tread, its riser above the step before, both sides down to the floor, the top step's
+back and the bottom, as quads (`mesh_from_quads`); faces inside the stairs are left out. The
+mesh is added like an OBJ mesh and placed as a model with `surface` collision, which samples
+exactly one box per step, since treads are 0.1 deep and lie on the 0.1 grid. Steps may be at
+most `STEP_UP` (0.1) high, so the run must be at least 1 long. A removed flight's mesh stays in
+the mesh list.
 
 **Stories.** Areas and segments take a `story` (default 0) and sprites a `z`, the height of
 their bottom (default 0); models already have `z`. The grid holds one `size × size` layer per
@@ -206,8 +226,9 @@ because any cell with segments also has its count bits set.
 See [section 6](#6-visibility-what-is-already-culled).
 
 The level's upper story covers the west part of the building, x 2–8 and y 2–7. The gap in the
-ground story's ceiling just ahead of the spawn point, cells (3, 3) and (4, 3), leads up into
-it, and its east door opens onto the ground story's roof.
+ground story's ceiling two cells east of the spawn point, cells (6, 3) and (6, 4), leads up
+into it, and its east door opens onto the ground story's roof. Stairs fill the gap, x 6–7 and
+y 3–5, climbing south to the upper floor in twenty steps of 0.05.
 
 ## 5. Rendering pipeline
 
@@ -355,7 +376,7 @@ filled with one solid colour, from its material's `Kd` in the MTL file, and shad
 fixed sun. No image is wrapped around a model, unlike walls and floors. The women were
 originally textured; before the game runs, posebake picks one colour per triangle from their
 texture images and writes it into the MTL. Detail smaller than a triangle is therefore lost. [models.md](models.md) section 1 covers
-the file format and this trade-off.
+the file format and this trade-off. Stairs are models too (section 4), drawn in one colour.
 
 ### 5.5 Walls, doors, windows and sprites
 
@@ -470,13 +491,23 @@ the HUD and minimap.
     its top, which their slab caps reach. Doors are excluded, so they are always passable;
   - every slab, over its whole cell and one slab thickness tall, so a player hovering in a
     gap cannot walk into a slab's thickness;
-  - solid model boxes from `CollisionCells`, from the model's `z` to its top.
-- `step_enters_box` tests the whole step segment against each widened box, so long steps
+  - model boxes from `CollisionCells` (section 4), from the model's `z` up.
+- It moves in substeps of at most `WALK_SUBSTEP` (0.05, half a tread), so a long step after a
+  slow frame still climbs or descends stairs one step at a time.
+- `step_enters_box` tests the whole substep segment against each widened box, so long steps
   cannot tunnel.
 - If the full step is blocked, it tries the x-only step, then the y-only step, so the player
   slides along walls.
-- Feet at or above a box's top pass over it, and so do eyes (`EYE_HEIGHT`, 0.55 above the
-  feet) at or below its bottom. A player already inside a box can walk out.
+- Feet less than `STEP_UP` (0.1) below a box's top pass over it, and so do eyes
+  (`EYE_HEIGHT`, 0.55 above the feet) at or below its bottom. A player already inside a box can
+  walk out.
+- **Climbing**: after the step the feet rise to `support_at` with feet `STEP_UP` higher, the
+  highest top they can step onto. The step is refused if the eyes would then come within
+  0.01 of the ceiling above (`ceiling_at`), so a low ceiling stops a climb.
+- **Following steps down**: feet that were standing on their support, and are not hovering,
+  drop onto the support at the new position if it is at most `STEP_UP` lower. A bigger drop
+  is left to gravity, so walking off a roof still falls.
+- `Player::walk` sets the feet height as well as x and y.
 
 **`move_vertical`:**
 
@@ -484,18 +515,23 @@ the HUD and minimap.
   the cell or inside a wall footprint in story k − 1, whose slab cap reaches k, with its top
   at k and its underside at k − `SLAB_THICKNESS`; otherwise inside a wall footprint in story
   k, whose bottom is at k. The floor pass draws the same coverage.
-- **Support** under the feet: the top of the highest solid plane at or below them, or the
-  ground, or a higher solid-model top at or below the feet.
+- **Support** under the feet (`support_at`, shared with `walk`): the top of the highest solid
+  plane at or below them at the player's centre, or the ground, or a higher model box top at
+  or below the feet. A model box holds the player up while it lies within the player's radius
+  (the same widened box `walk` collides with), so feet climbing a step rise as soon as the
+  player reaches it, and stay on a table until the whole radius has left it.
 - **Jump limit**: D jumping is capped at support + 0.5.
-- **Ceiling**: the underside of the lowest solid plane above the feet caps them so the eyes
+- **Ceiling** (`ceiling_at`, shared with `walk`): the underside of the lowest solid plane
+  above the feet caps them so the eyes
   stay 0.01 under it: feet at 0.34 under the ground story's ceiling. Where the slab has a gap, the next solid
   plane caps them instead, so flying (G) goes up through the gap into the story above.
 - **Landing**: moving down onto the support reports `landed`, and `Player::move_vertical`
   switches hovering off.
 - **Gravity** is 1/6 unit/s and does not apply while hovering.
 
-Sprites never collide. Non-solid models never collide. A solid model collides as its
-whole axis-aligned footprint box, up to its top.
+Sprites never collide, and neither do models with `collision: "none"`. A `box` model collides
+as its whole axis-aligned footprint box, up to its top; a `surface` model, such as stairs, as
+the boxes under its sampled top surface.
 
 ## 9. WASM boundary, memory and threads
 
@@ -578,8 +614,14 @@ Per-frame bookkeeping is negligible next to the per-pixel passes:
 - **Fixed wall height.** Every wall reaches its story's top under a slab cap, so a garden
   wall or a parapet on a roof is a full story tall. Doors are wall-like slots that render
   with the door texture and never collide. They do not open.
-- **Stories by flight only.** There are no stairs; the player flies (G/H) through gaps in the
-  slabs between stories.
+- **Flat-coloured stairs.** Stairs are drawn like other models, in one colour shaded by the
+  sun, so from above every tread looks the same and a flight reads like a ramp. Textures are
+  the next step in [stairs/NEXT-STEPS.md](stairs/NEXT-STEPS.md).
+- **Stepping jolts the view.** Climbing moves the feet, and the eyes with them, a whole step
+  at a time; nothing smooths the camera.
+- **Stairs hide behind floor edges.** A flight climbing towards a player on the floor above
+  falls away more steeply than the line of sight over the edge, so it shows only from the
+  edge, looking down. That is correct occlusion, as on real stairs.
 - **Window texture stretch.** A window's thickness is usually 0. Its texture is stretched
   along its length.
 - **Sampled sprite discovery.** Sprite and model discovery samples every 5th column (see
@@ -602,13 +644,14 @@ Run `cargo test` for these; it covers both crates. Test bodies live in
 
 | File | Covers |
 |---|---|
-| `tests/world.rs` | the level fixture packs the same grid and sprites as the TypeScript builder; rejected segments change nothing; window slot reordering; remove and move for segments, sprites and models; model baking (axes, scale, footprint, top); solid models collide |
-| `tests/collision.rs` | wall slots → boxes; doors pass but support roof walking; player radius; sliding; passing over tops; no tunnelling through solids; walking out of a solid; multi-cell solids returned once; standing on solid tops |
+| `tests/world.rs` | the level fixture packs the same grid and sprites as the TypeScript builder; rejected segments change nothing; window slot reordering; remove and move for segments, sprites and models; model baking (axes, scale, footprint, top); box models collide |
+| `tests/collision.rs` | wall slots → boxes; doors pass but support roof walking; player radius; sliding; passing over tops; climbing onto tops up to a step above the feet, as soon as the radius reaches them; following a low top down, but not a high one; no tunnelling through solids; walking out of a solid; multi-cell solids returned once; standing on solid tops, within the player's radius |
+| `tests/stairs.rs` | stairs are a model with one box per step and the expected triangle count; each direction climbs towards `up`; stairs stand on their story's floor; stairs that do not fit (precision, grid, story, empty, too steep) are rejected and change nothing, and removing them removes their boxes; walking up reaches the upper floor one step at a time; walking down keeps the feet on the steps; the side blocks walking; a low ceiling stops the climb; one long step climbs one step at a time; flying down lands on a step; hovering feet do not follow steps down; surface collision follows an arbitrary model's top |
 | `tests/rotate_view.rs` | a positive quarter turn rotates the view from -y to +x; turning right undoes turning left |
 | `tests/player.rs` | a new player is level and not hovering; walking stops at a wall; rotating turns the direction and plane together; flying hovers until landing; gravity applies when not hovering; pitch limit; levelling in whole pixels |
 | `tests/stories.rs` | plane masks: the bits of a floored and roofed cell, a bare wall and an empty cell, and that removing the wall clears them; placements go into their story's layer; stories past the top are rejected; upper walls block only on their story; flying through a gap and landing on the upper floor; a ceiling without a gap caps flight at its underside; a slab blocks walking into its thickness; a gap shows the slab edge beyond it; rays past a ground wall: a ceiling hides the upper story, a gap shows it, and an upper wall in front ends the ray; past a ground wall only models reaching out of the ground story are found |
 | `tests/mesh.rs` | mesh depth matches sprite projection; floors hide meshes; walls, glass and meshes composite by depth; nearer triangle wins regardless of order; near-plane clipping; footprint cell registration; only models in cells the rays reach are found (through the real `draw_walls_raycast`) |
-| `tests/snapshots.rs` | the full `render`, natively, with procedural textures, compared with reference PNGs in `tests/snapshots/`: walls with a door and a window; a sprite behind glass; a mesh; a roof seen from above while pitched down; a porch's roof meeting the slab caps of the walls beside it with no step; a two-story house from the road; the upper story seen from inside a gap in its floor; the ground story seen down through that gap. Each scene renders twice to catch nondeterminism from the threads. `UPDATE_SNAPSHOTS=1 cargo test snapshot` regenerates the references; a mismatch writes `<name>.actual.png` next to the reference |
+| `tests/snapshots.rs` | the full `render`, natively, with procedural textures, compared with reference PNGs in `tests/snapshots/`: walls with a door and a window; a sprite behind glass; a mesh; a roof seen from above while pitched down; a porch's roof meeting the slab caps of the walls beside it with no step; a two-story house from the road; the upper story seen from inside a gap in its floor; the ground story seen down through that gap; stairs climbing into a gap, from below. Each scene renders twice to catch nondeterminism from the threads. `UPDATE_SNAPSHOTS=1 cargo test snapshot` regenerates the references; a mismatch writes `<name>.actual.png` next to the reference |
 | `src/tests/texture_type.rs` (game) | the JS `TextureType` and the engine's have the same variants and values |
 
 No tests cover the floor pass by plane height or the TypeScript layer.

@@ -3,13 +3,14 @@ use helpers::{
     ScreenTriangle, SpritePart, Texture, TranslationResult, FIXED_ONE, FIXED_SHIFT,
 };
 pub use helpers::{
-    story_layer, Background, CollisionBox, CollisionCells, Player, Position, Sprite, TextureData,
-    TextureMap, TextureMetaMap, TextureType,
+    story_layer, Background, CollisionBox, CollisionCells, Player, Position, Sprite, Terrain,
+    TextureData, TextureMap, TextureMetaMap, TextureType,
 };
 use smallvec::SmallVec;
 pub use world::{World, PLANE_FOOTPRINT_BIT};
 pub use world_helpers::{
-    Area, Direction, Mesh, Model, Placement, Segment, SegmentKind, SpritePlacement,
+    mesh_from_quads, Area, Compass, Direction, Mesh, Model, ModelCollision, Placement, Point,
+    Segment, SegmentKind, SpritePlacement, Stairs, SURFACE_STEP,
 };
 
 use rayon::prelude::*;
@@ -1700,6 +1701,10 @@ mod player_tests;
 #[path = "tests/stories.rs"]
 mod stories_tests;
 
+#[cfg(test)]
+#[path = "tests/stairs.rs"]
+mod stairs_tests;
+
 #[inline(never)]
 pub fn draw_background_image_prescaled(
     position: &Position,
@@ -1842,10 +1847,18 @@ impl Player {
             rotate_view(angle, self.dir_x, self.dir_y, self.plane_x, self.plane_y);
     }
 
-    // Move along the view; negative distances walk back. Walls, windows and solid models stop it.
+    // Move along the view; negative distances walk back. Walls, windows and colliding models
+    // stop it; steps up to STEP_UP high are climbed, and walked down unless hovering.
     pub fn walk(&mut self, distance: f32, world: &World) {
-        (self.x, self.y) = walk(
-            self.x, self.y, self.dir_x, self.dir_y, self.z, distance, world,
+        (self.x, self.y, self.z) = walk(
+            self.x,
+            self.y,
+            self.dir_x,
+            self.dir_y,
+            self.z,
+            distance,
+            self.jetpack_active,
+            world,
         );
     }
 
@@ -1914,32 +1927,18 @@ pub fn move_vertical(
     distance: f32,        // Requested vertical travel in world units; positive means up.
     fall_distance: f32,   // Downward travel to apply when gravity is active.
     jetpack_active: bool, // Hover instead of applying gravity while airborne.
-    world: &World,        // Grid and solid models.
+    world: &World,        // Grid and colliding models.
 ) -> (f32, bool) {
-    let collision = world.solids();
-    let feet = (x.floor() as i32, y.floor() as i32);
-    let stories = world.stories();
-    let cover = |plane: usize| plane_cover_at(plane, x, y, world.grid(), world.size());
-    // The highest floor, roof or wall top at or below the feet supports them, or else the
-    // ground; a solid model's top under the feet may be higher.
-    let floor = (1..=stories)
-        .rev()
-        .filter(|&plane| z >= plane as f32 - COLLISION_EPSILON)
-        .find_map(|plane| cover(plane).map(|(_, top)| top))
-        .unwrap_or(0.0);
-    let support = floor.max(solid_support_at(x, y, z, &collision.boxes_in(feet, feet)));
+    let terrain = world.terrain();
+    let support = support_at(x, y, z, terrain);
     let mut next_z = (z + distance).max(support);
     if !jetpack_active && distance > 0.0 {
         // D-key jumping reaches half a world unit above the ground or roof.
         next_z = next_z.min(support + 0.5);
     }
-    // The lowest ceiling, floor or wall bottom above the feet caps them.
-    if let Some(ceiling) = (1..=stories)
-        .filter(|&plane| z < plane as f32 - COLLISION_EPSILON)
-        .find_map(|plane| cover(plane).map(|(underside, _)| underside))
-    {
+    if let Some(ceiling) = ceiling_at(x, y, z, terrain) {
         // Keep the eyes just below the ceiling.
-        next_z = next_z.min(ceiling - EYE_HEIGHT - 0.01);
+        next_z = next_z.min(highest_feet_under(ceiling));
     }
     let landed = distance < 0.0 && next_z <= support;
     if !jetpack_active || landed {
@@ -1947,6 +1946,52 @@ pub fn move_vertical(
         next_z = (next_z - fall_distance).max(support);
     }
     (next_z, landed)
+}
+
+// What holds up feet at height z at world x/y: the highest floor, roof or wall top at or below
+// them, or else the ground; a colliding model's top under the player may be higher.
+fn support_at(x: f32, y: f32, z: f32, terrain: Terrain) -> f32 {
+    // The highest floor, roof or wall top at or below the feet supports them, or else the
+    // ground; a solid model's top under the feet may be higher.
+    let floor = (1..=terrain.stories)
+        .rev()
+        .filter(|&plane| z >= plane as f32 - COLLISION_EPSILON)
+        .find_map(|plane| {
+            plane_cover_at(plane, x, y, terrain.grid, terrain.size).map(|(_, top)| top)
+        })
+        .unwrap_or(0.0);
+    let (first, last) = (
+        (
+            (x - PLAYER_RADIUS).floor() as i32,
+            (y - PLAYER_RADIUS).floor() as i32,
+        ),
+        (
+            (x + PLAYER_RADIUS).floor() as i32,
+            (y + PLAYER_RADIUS).floor() as i32,
+        ),
+    );
+    floor.max(solid_support_at(
+        x,
+        y,
+        z,
+        &terrain.solids.boxes_in(first, last),
+    ))
+}
+
+// The lowest ceiling, floor or wall bottom above feet at height z at world x/y, which caps
+// them; None where nothing does.
+fn ceiling_at(x: f32, y: f32, z: f32, terrain: Terrain) -> Option<f32> {
+    // The lowest ceiling, floor or wall bottom above the feet caps them.
+    (1..=terrain.stories)
+        .filter(|&plane| z < plane as f32 - COLLISION_EPSILON)
+        .find_map(|plane| {
+            plane_cover_at(plane, x, y, terrain.grid, terrain.size).map(|(underside, _)| underside)
+        })
+}
+
+// The highest the feet go under a ceiling: the eyes stay just below it.
+fn highest_feet_under(ceiling: f32) -> f32 {
+    ceiling - EYE_HEIGHT - 0.01
 }
 
 // What is solid at plane h, the floor of story h and the ceiling or roof of story h - 1, at
@@ -1969,9 +2014,15 @@ fn plane_cover_at(plane: usize, x: f32, y: f32, grid: &[u64], size: usize) -> Op
     }
 }
 
-// How far the player's centre keeps from the sides of walls, windows and solid models.
+// How far the player's centre keeps from the sides of walls, windows and colliding models.
 const PLAYER_RADIUS: f32 = 0.2;
 const COLLISION_EPSILON: f32 = 0.000001;
+// The highest step the feet climb by walking, and follow down unless hovering: 30 cm where a
+// world unit is 3 m. Stairs' steps are at most this high.
+pub const STEP_UP: f32 = 0.1;
+// Walking moves at most this far per collision test, half a stair tread, so a long step after
+// a slow frame still climbs or descends stairs one step at a time.
+const WALK_SUBSTEP: f32 = 0.05;
 
 // Walls and windows of one cell in one story as world boxes from the story's floor to its top,
 // which their slab caps reach; doors stay passable.
@@ -1995,21 +2046,19 @@ fn wall_boxes(
         })
 }
 
-// Every wall, window, slab and solid model box in the cells overlapping the area.
+// Every wall, window, slab and model box in the cells overlapping the area.
 fn collision_boxes(
     min_x: f32,
     min_y: f32,
     max_x: f32,
     max_y: f32,
-    grid: &[u64], // every story's layer, ground first
-    size: i32,
-    stories: usize,
-    collision: &CollisionCells,
+    terrain: Terrain,
 ) -> Vec<CollisionBox> {
+    let (grid, size, stories) = (terrain.grid, terrain.size as i32, terrain.stories);
     let first = (min_x.floor() as i32, min_y.floor() as i32);
     let last = (max_x.floor() as i32, max_y.floor() as i32);
     // Solid models are stored once and listed by id, so one spanning cells comes back once.
-    let mut boxes = collision.boxes_in(first, last);
+    let mut boxes = terrain.solids.boxes_in(first, last);
     for story in 0..stories {
         let layer = story_layer(grid, size as usize, story as i32);
         let layer_above = story_layer(grid, size as usize, story as i32 + 1);
@@ -2039,10 +2088,19 @@ fn collision_boxes(
 // radius, with feet below its top and eyes above its bottom. The whole step is tested, so
 // long steps after slow frames cannot pass through. A player already inside a box may walk
 // out of it.
-fn step_enters_box(x: f32, y: f32, next_x: f32, next_y: f32, z: f32, b: &CollisionBox) -> bool {
+// A box whose top is no more than climb above the feet does not block.
+fn step_enters_box(
+    x: f32,
+    y: f32,
+    next_x: f32,
+    next_y: f32,
+    z: f32,
+    climb: f32,
+    b: &CollisionBox,
+) -> bool {
     let (min_x, min_y) = (b.min_x - PLAYER_RADIUS, b.min_y - PLAYER_RADIUS);
     let (max_x, max_y) = (b.max_x + PLAYER_RADIUS, b.max_y + PLAYER_RADIUS);
-    if z >= b.top - COLLISION_EPSILON
+    if z + climb >= b.top - COLLISION_EPSILON
         || z + EYE_HEIGHT <= b.bottom + COLLISION_EPSILON
         || (x > min_x && x < max_x && y > min_y && y < max_y)
     {
@@ -2065,68 +2123,86 @@ fn step_enters_box(x: f32, y: f32, next_x: f32, next_y: f32, z: f32, b: &Collisi
     enter < exit
 }
 
-// The highest solid top under the feet that they are at or above; 0 is the ground.
+// The highest solid top under the player that the feet are at or above; 0 is the ground.
+// A box holds the player up while it is within the player's radius, the same widened box
+// walking collides with, so feet climbing a step rise as soon as the player reaches it.
 fn solid_support_at(x: f32, y: f32, z: f32, solids: &[CollisionBox]) -> f32 {
     solids
         .iter()
-        .filter(|s| x >= s.min_x && x <= s.max_x && y >= s.min_y && y <= s.max_y)
+        .filter(|s| {
+            x > s.min_x - PLAYER_RADIUS
+                && x < s.max_x + PLAYER_RADIUS
+                && y > s.min_y - PLAYER_RADIUS
+                && y < s.max_y + PLAYER_RADIUS
+        })
         .filter(|s| z >= s.top - COLLISION_EPSILON)
         .fold(0.0, |top, s| top.max(s.top))
 }
 
 // Where a step of (dx, dy) ends: the full step, else its x or y part to slide along a box.
+// Returns the feet height there too. Feet climb onto anything up to STEP_UP above them if the
+// eyes still fit under the ceiling there; feet standing on something follow it down by up to
+// STEP_UP unless hovering, and a larger drop is left to gravity.
 fn walk_step(
     x: f32,
     y: f32,
+    z: f32,
     dx: f32,
     dy: f32,
-    z: f32,
-    grid: &[u64], // every story's layer, ground first
-    size: i32,
-    stories: usize,
-    collision: &CollisionCells,
-) -> (f32, f32) {
+    hovering: bool,
+    terrain: Terrain,
+) -> (f32, f32, f32) {
     let boxes = collision_boxes(
         x.min(x + dx) - PLAYER_RADIUS,
         y.min(y + dy) - PLAYER_RADIUS,
         x.max(x + dx) + PLAYER_RADIUS,
         y.max(y + dy) + PLAYER_RADIUS,
-        grid,
-        size,
-        stories,
-        collision,
+        terrain,
     );
-    let free = |next_x: f32, next_y: f32| {
-        !boxes
+    let standing = z <= support_at(x, y, z, terrain) + COLLISION_EPSILON;
+    // The feet height after stepping to next_x/next_y, or None when something blocks it.
+    let feet_after = |next_x: f32, next_y: f32| {
+        if boxes
             .iter()
-            .any(|b| step_enters_box(x, y, next_x, next_y, z, b))
+            .any(|b| step_enters_box(x, y, next_x, next_y, z, STEP_UP, b))
+        {
+            return None;
+        }
+        let climbed = support_at(next_x, next_y, z + STEP_UP, terrain);
+        if climbed > z {
+            let fits = ceiling_at(next_x, next_y, climbed, terrain)
+                .is_none_or(|ceiling| climbed <= highest_feet_under(ceiling) + COLLISION_EPSILON);
+            return fits.then_some(climbed);
+        }
+        let below = support_at(next_x, next_y, z, terrain);
+        if standing && !hovering && z - below <= STEP_UP + COLLISION_EPSILON {
+            return Some(below);
+        }
+        Some(z)
     };
     [(x + dx, y + dy), (x + dx, y), (x, y + dy)]
         .into_iter()
-        .find(|&(next_x, next_y)| free(next_x, next_y))
-        .unwrap_or((x, y))
+        .find_map(|(next_x, next_y)| feet_after(next_x, next_y).map(|z| (next_x, next_y, z)))
+        .unwrap_or((x, y, z))
 }
 
-// Move along the view direction unless a wall, window or solid model is in the way; return
-// the new x and y.
+// Move along the view direction unless a wall, window or colliding model is in the way, in
+// substeps of at most WALK_SUBSTEP; return the new x, y and feet height.
 pub fn walk(
     x: f32,
     y: f32,
     dir_x: f32,
     dir_y: f32,
-    z: f32,        // Feet height; feet at or above a box's top pass over it.
-    distance: f32, // Requested travel in world units; negative walks back.
-    world: &World, // Grid and solid models.
-) -> (f32, f32) {
-    walk_step(
-        x,
-        y,
-        dir_x * distance,
-        dir_y * distance,
-        z,
-        world.grid(),
-        world.size() as i32,
-        world.stories(),
-        world.solids(),
-    )
+    z: f32,         // Feet height; feet up to STEP_UP below a box's top climb onto it.
+    distance: f32,  // Requested travel in world units; negative walks back.
+    hovering: bool, // Hovering feet do not follow steps down.
+    world: &World,  // Grid and colliding models.
+) -> (f32, f32, f32) {
+    let substeps = (distance.abs() / WALK_SUBSTEP).ceil().max(1.0);
+    let (dx, dy) = (dir_x * distance / substeps, dir_y * distance / substeps);
+    let mut at = (x, y, z);
+    for _ in 0..substeps as usize {
+        at = walk_step(at.0, at.1, at.2, dx, dy, hovering, world.terrain());
+    }
+    at
 }

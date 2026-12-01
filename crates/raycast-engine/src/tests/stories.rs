@@ -120,7 +120,8 @@ fn flying_through_a_gap_reaches_the_upper_floor() {
     assert!((player.z() - cap).abs() < 1e-5, "z = {}", player.z());
     // Across onto the upper floor, then down until landing on it.
     player.walk(1.0, &world);
-    assert_eq!(player.y(), 2.5);
+    // Walking adds up substeps, so allow for rounding.
+    assert!((player.y() - 2.5).abs() < 1e-5, "y = {}", player.y());
     player.move_vertical(-1.0, 0.1, &world);
     assert_eq!(player.z(), 1.0);
     assert!(!player.jetpack_active());
@@ -258,7 +259,7 @@ fn place_box(world: &mut World, x: f64, y: f64, z: f64, tall: f64) -> u32 {
             height: None,
             angle: 0.0,
             color: [0.8; 3],
-            solid: false,
+            collision: ModelCollision::None,
         })
         .unwrap()
 }

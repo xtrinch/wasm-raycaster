@@ -1,7 +1,7 @@
 // Placement types and the pure pieces of World: snapping to the grid's 0.1 precision,
 // splitting segments into cells, packing cells (layout in gridMap.ts) and baking models.
 
-use crate::helpers::{Cell, Sprite};
+use crate::helpers::{Cell, CollisionBox, Sprite};
 use serde::Deserialize;
 use smallvec::SmallVec;
 use std::f64::consts::PI;
@@ -63,7 +63,16 @@ pub struct SpritePlacement {
     pub z: f64, // height of its bottom in world units; a story's floor is at its number
 }
 
-// A placed mesh; it blocks movement only when solid.
+// How a placed model blocks movement. Feet can stand on the top of whatever blocks.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelCollision {
+    None,    // drawn only
+    Box,     // one box: the model's footprint, up to its top
+    Surface, // the model's top surface, sampled every SURFACE_STEP, solid down to its bottom
+}
+
+// A placed mesh; it blocks movement as its collision says.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct Model {
     pub mesh: u32, // id from add_mesh
@@ -74,7 +83,35 @@ pub struct Model {
     pub height: Option<f64>, // scale the model to exactly this tall, in world units
     pub angle: f64, // degrees around the vertical axis; 0 faces the file's front (+Z) towards +y
     pub color: [f64; 3], // 0-1, for triangles without a material colour
-    pub solid: bool, // block movement with the model's bounding box; feet can stand on its top
+    pub collision: ModelCollision,
+}
+
+// A compass direction on the grid: north is -y (the way the player spawns facing), east +x.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Compass {
+    North,
+    East,
+    South,
+    West,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+// A straight, solid flight of stairs from a story's floor up to the floor above. World builds
+// it as a model: one step per 0.1 of its run, each rising one story divided by the steps.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Stairs {
+    pub from: Point, // opposite corners of the footprint, in either order; multiples of 0.1
+    pub to: Point,
+    pub up: Compass, // the direction the stairs climb
+    #[serde(default)]
+    pub story: usize, // the story whose floor the bottom step stands on
+    pub color: [f64; 3], // 0-1
 }
 
 // The placements built by levelBuilder.ts, tagged by their "type" field.
@@ -85,6 +122,7 @@ pub enum Placement {
     Segment(Segment),
     Sprite(SpritePlacement),
     Model(Model),
+    Stairs(Stairs),
 }
 
 // A model's geometry in its file's own axes (OBJ is usually Y up).
@@ -135,6 +173,7 @@ pub struct PlacedModel {
     pub triangles: Vec<f32>,
     pub footprint: [f32; 4], // min x, min y, max x, max y
     pub top: f32,
+    pub collision: Vec<CollisionBox>, // what blocks movement; empty when it does not collide
 }
 
 // Everything placed with an id.
@@ -292,15 +331,231 @@ pub fn bake_model(mesh: &Mesh, model: Model) -> PlacedModel {
 
     let half_width = ((max[0] - min[0]) / 2.0) * scale;
     let half_depth = ((max[1] - min[1]) / 2.0) * scale;
+    let footprint = [
+        (model.x - half_width) as f32,
+        (model.y - half_depth) as f32,
+        (model.x + half_width) as f32,
+        (model.y + half_depth) as f32,
+    ];
+    let (bottom, top) = (model.z as f32, (model.z + (max[2] - min[2]) * scale) as f32);
+    let collision = match model.collision {
+        ModelCollision::None => Vec::new(),
+        ModelCollision::Box => vec![CollisionBox {
+            min_x: footprint[0],
+            min_y: footprint[1],
+            max_x: footprint[2],
+            max_y: footprint[3],
+            bottom,
+            top,
+        }],
+        ModelCollision::Surface => surface_boxes(&triangles, footprint, bottom),
+    };
     PlacedModel {
         model,
         triangles,
-        footprint: [
-            (model.x - half_width) as f32,
-            (model.y - half_depth) as f32,
-            (model.x + half_width) as f32,
-            (model.y + half_depth) as f32,
-        ],
-        top: (model.z + (max[2] - min[2]) * scale) as f32,
+        footprint,
+        top,
+        collision,
     }
+}
+
+// Spacing of the samples a surface-collision model's top is measured at: the grid's precision,
+// so stair treads, which are this deep, are sampled exactly.
+pub const SURFACE_STEP: f32 = 0.1;
+
+// Collision boxes under a model's top surface: over each SURFACE_STEP square of the world grid
+// that the footprint touches, the highest point of the triangles above the square's centre,
+// solid down to bottom. Neighbouring squares of the same height merge into one box, so a
+// flight of stairs gets one box per step. Vertical triangles have no top and are skipped.
+fn surface_boxes(triangles: &[f32], footprint: [f32; 4], bottom: f32) -> Vec<CollisionBox> {
+    let squares = 1.0 / SURFACE_STEP;
+    let (first_x, first_y) = (
+        (footprint[0] * squares).floor() as i32,
+        (footprint[1] * squares).floor() as i32,
+    );
+    let columns = ((footprint[2] * squares).ceil() as i32 - first_x).max(0) as usize;
+    let rows = ((footprint[3] * squares).ceil() as i32 - first_y).max(0) as usize;
+    // The highest top over each square's centre, row-major; -inf where nothing is above it.
+    let mut tops = vec![f32::NEG_INFINITY; columns * rows];
+    // The squares whose centres lie from low to high along one axis, as indexes from first.
+    let span = |low: f32, high: f32, first: i32, count: usize| {
+        let from = ((low * squares - 0.5).ceil() as i32 - first).max(0);
+        let to = ((high * squares - 0.5).floor() as i32 - first).min(count as i32 - 1);
+        from..=to
+    };
+    for t in triangles.chunks_exact(TRIANGLE_FLOATS) {
+        let [a, b, c] = [0, 1, 2].map(|i| [t[i * 6], t[i * 6 + 1], t[i * 6 + 2]]);
+        // Twice the triangle's area seen from above; zero for vertical triangles.
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let (low_x, high_x) = (a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]));
+        let (low_y, high_y) = (a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]));
+        for row in span(low_y, high_y, first_y, rows) {
+            let y = (first_y + row) as f32 / squares + SURFACE_STEP / 2.0;
+            for column in span(low_x, high_x, first_x, columns) {
+                let x = (first_x + column) as f32 / squares + SURFACE_STEP / 2.0;
+                // Barycentric weights of the centre; all non-negative inside the triangle.
+                let wa = ((b[0] - x) * (c[1] - y) - (b[1] - y) * (c[0] - x)) / area;
+                let wb = ((c[0] - x) * (a[1] - y) - (c[1] - y) * (a[0] - x)) / area;
+                let wc = 1.0 - wa - wb;
+                if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
+                    continue;
+                }
+                let index = row as usize * columns + column as usize;
+                tops[index] = tops[index].max(wa * a[2] + wb * b[2] + wc * c[2]);
+            }
+        }
+    }
+
+    // Runs of equal tops along each row, then runs of identical runs down the rows.
+    let same = |a: f32, b: f32| (a - b).abs() < 1e-4;
+    let mut boxes: Vec<CollisionBox> = Vec::new();
+    // Boxes still growing down the rows: (first column, end column, top, index in boxes).
+    let mut growing: Vec<(usize, usize, f32, usize)> = Vec::new();
+    for row in 0..rows {
+        let mut next = Vec::new();
+        let mut column = 0;
+        while column < columns {
+            let top = tops[row * columns + column];
+            let start = column;
+            while column < columns && same(tops[row * columns + column], top) {
+                column += 1;
+            }
+            if top <= bottom + 1e-4 {
+                continue;
+            }
+            let edge = |square: usize, first: i32| (first + square as i32) as f32 / squares;
+            let max_y = edge(row + 1, first_y);
+            let extends = growing
+                .iter()
+                .find(|&&(from, to, height, _)| from == start && to == column && same(height, top));
+            let index = match extends {
+                Some(&(_, _, _, index)) => {
+                    boxes[index].max_y = max_y;
+                    index
+                }
+                None => {
+                    boxes.push(CollisionBox {
+                        min_x: edge(start, first_x),
+                        min_y: edge(row, first_y),
+                        max_x: edge(column, first_x),
+                        max_y,
+                        bottom,
+                        top,
+                    });
+                    boxes.len() - 1
+                }
+            };
+            next.push((start, column, top, index));
+        }
+        growing = next;
+    }
+    boxes
+}
+
+// A mesh from world-space quads (x, y, z with z up), each with its outward normal. Corners go
+// round the quad's edge. Positions are written in the file axes bake_model expects (y up),
+// so an unscaled, unrotated model of it centred on the quads' footprint stands where they are.
+pub fn mesh_from_quads(quads: &[([[f64; 3]; 4], [f64; 3])]) -> Mesh {
+    let to_file = |[x, y, z]: [f64; 3]| [x, z, y];
+    let mut mesh = Mesh {
+        positions: Vec::with_capacity(quads.len() * 12),
+        triangles: Vec::with_capacity(quads.len() * 6),
+        normals: Vec::with_capacity(quads.len() * 18),
+        colors: vec![f32::NAN; quads.len() * 6], // two triangles per quad, from the model
+    };
+    for (corners, normal) in quads {
+        let first = (mesh.positions.len() / 3) as u32;
+        for corner in corners {
+            mesh.positions.extend(to_file(*corner));
+        }
+        for corner in [0, 1, 2, 0, 2, 3] {
+            mesh.triangles.push(first + corner);
+            mesh.normals.extend(to_file(*normal));
+        }
+    }
+    mesh
+}
+
+// The mesh of a flight of stairs over the footprint min to max (world x/y, in tenths of a
+// cell), climbing towards up from height 0 to 1 in one step per tenth of its run: each step's
+// tread, its riser above the step before, both sides down to 0, the back of the top step and
+// the bottom. Faces inside the stairs are left out.
+pub fn stairs_mesh(min: (i64, i64), max: (i64, i64), up: Compass) -> Mesh {
+    let tenth = |value: i64| value as f64 / 10.0;
+    let along_x = matches!(up, Compass::East | Compass::West);
+    let steps = if along_x {
+        max.0 - min.0
+    } else {
+        max.1 - min.1
+    };
+    let rise = 1.0 / steps as f64;
+    // The side of a rectangle (min x, min y, max x, max y) facing a direction, with the corners
+    // at its ends and that direction as a normal.
+    let side = |[x0, y0, x1, y1]: [f64; 4], facing: Compass| match facing {
+        Compass::North => ([x0, y0], [x1, y0], [0.0, -1.0, 0.0]),
+        Compass::South => ([x1, y1], [x0, y1], [0.0, 1.0, 0.0]),
+        Compass::West => ([x0, y1], [x0, y0], [-1.0, 0.0, 0.0]),
+        Compass::East => ([x1, y0], [x1, y1], [1.0, 0.0, 0.0]),
+    };
+    let wall = |rect: [f64; 4], facing: Compass, low: f64, high: f64| {
+        let ([ax, ay], [bx, by], normal) = side(rect, facing);
+        (
+            [[ax, ay, low], [bx, by, low], [bx, by, high], [ax, ay, high]],
+            normal,
+        )
+    };
+    let flat = |[x0, y0, x1, y1]: [f64; 4], z: f64, normal: [f64; 3]| {
+        ([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], normal)
+    };
+    let (down, sides) = match up {
+        Compass::North => (Compass::South, [Compass::West, Compass::East]),
+        Compass::South => (Compass::North, [Compass::West, Compass::East]),
+        Compass::East => (Compass::West, [Compass::North, Compass::South]),
+        Compass::West => (Compass::East, [Compass::North, Compass::South]),
+    };
+
+    let footprint = [tenth(min.0), tenth(min.1), tenth(max.0), tenth(max.1)];
+    let mut quads = vec![flat(footprint, 0.0, [0.0, 0.0, -1.0])];
+    for step in 0..steps {
+        // The step's footprint: the tenth of the run step tenths up from the bottom.
+        let rect = match up {
+            Compass::East => [
+                tenth(min.0 + step),
+                footprint[1],
+                tenth(min.0 + step + 1),
+                footprint[3],
+            ],
+            Compass::West => [
+                tenth(max.0 - step - 1),
+                footprint[1],
+                tenth(max.0 - step),
+                footprint[3],
+            ],
+            Compass::South => [
+                footprint[0],
+                tenth(min.1 + step),
+                footprint[2],
+                tenth(min.1 + step + 1),
+            ],
+            Compass::North => [
+                footprint[0],
+                tenth(max.1 - step - 1),
+                footprint[2],
+                tenth(max.1 - step),
+            ],
+        };
+        let (below, top) = (step as f64 * rise, (step + 1) as f64 * rise);
+        quads.push(flat(rect, top, [0.0, 0.0, 1.0]));
+        quads.push(wall(rect, down, below, top));
+        for facing in sides {
+            quads.push(wall(rect, facing, 0.0, top));
+        }
+        if step == steps - 1 {
+            quads.push(wall(rect, up, 0.0, top));
+        }
+    }
+    mesh_from_quads(&quads)
 }

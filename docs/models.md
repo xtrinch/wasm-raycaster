@@ -83,16 +83,23 @@ model({ mesh: peasant, x: 2.4, y: 4.2, angle: 270, height: 0.8 }),
 | `height` | Scale the model to exactly this tall; when unset, `scale` is used |
 | `scale` | Uniform scale; default 1 |
 | `color` | Colour for triangles without a material colour; default light grey |
-| `solid` | Block movement with the model's bounding box; default false |
+| `collision` | How it blocks movement: `"none"` (default), `"box"` or `"surface"` |
 
-A solid model collides as one box: its placed footprint, up to its top (min x, min y, max x,
-max y, top). The world keeps these boxes in a `CollisionCells`, which stores each box once
-under the model's id and lists the id in every cell it touches, so a box spanning several
-cells is still tested once. Moving or removing the model updates its box. Rust's `walk` tests the whole step against
-the boxes of the cells around it: wall and window footprints from the grid, up to height 1, and solid model boxes,
-each widened by the player radius of 0.2. Doors stay passable. A blocked step slides along x
-or y instead, and feet at or above a box's top pass over it. `move_vertical` lets feet land on
-a solid model's top. Models without `solid` are drawn only.
+A `box` model collides as one box: its placed footprint, up to its top (min x, min y, max x,
+max y, top). A `surface` model collides as boxes under its top surface: `bake_model` samples
+the placed triangles every 0.1 over the world grid and takes the highest point above each
+square's centre, solid down to the model's bottom; equal neighbouring squares merge, so a
+flight of stairs gets one box per step. The world keeps every model's boxes in a
+`CollisionCells`, which stores them once under the model's id and lists the id in every cell
+they touch, so boxes spanning several cells are still tested once. Moving or removing the
+model updates its boxes. Rust's `walk` tests each substep against the boxes of the cells
+around it: wall and window footprints from the grid, up to height 1, and model boxes, each
+widened by the player radius of 0.2. Doors stay passable. A blocked step slides along x or y
+instead; feet less than a step (0.1) below a box's top climb onto it. `move_vertical` lets
+feet land on a model's top. Models with `collision: "none"` are drawn only.
+
+Stairs are models too: `World` generates their mesh and places it with `surface` collision
+(see architecture.md, section 4).
 
 ## 3. Baking: `bake_model` in `crates/raycast-engine/src/world_helpers.rs`
 
@@ -269,8 +276,9 @@ distance: a model standing partly inside a tree is cut off sharply at that dista
 
 - Models have one colour per triangle and no texture images, so detail costs triangles (see
   [section 1](#1-files-obj-and-mtl)).
-- A solid model collides as its whole bounding box, so a bed's headboard sets where feet
-  stand on the mattress.
+- A `box` model collides as its whole bounding box, so a bed's headboard sets where feet
+  stand on the mattress. `surface` collision follows the top instead, but fills everything
+  under it, so nothing can be walked under.
 - Models are found through cells recorded on every 5th screen column, like sprites.
 - Model text is bundled with `?raw` and parsed at startup.
 

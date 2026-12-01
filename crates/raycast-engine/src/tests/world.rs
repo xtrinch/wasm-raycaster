@@ -69,6 +69,11 @@ fn bounds_mesh(half_x: f64, height: f64, half_z: f64) -> Mesh {
 }
 
 fn model(mesh: u32, x: f64, y: f64, solid: bool) -> Model {
+    let collision = if solid {
+        ModelCollision::Box
+    } else {
+        ModelCollision::None
+    };
     Model {
         mesh,
         x,
@@ -78,7 +83,7 @@ fn model(mesh: u32, x: f64, y: f64, solid: bool) -> Model {
         height: None,
         angle: 0.0,
         color: [0.8; 3],
-        solid,
+        collision,
     }
 }
 

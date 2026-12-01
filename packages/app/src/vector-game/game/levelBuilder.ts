@@ -1,5 +1,6 @@
 // Levels are written as placements at world x/y and added to a WasmWorld, which compiles
-// them into its grid cells, sprites and model triangles (src/world.rs). Positions are world
+// them into its grid cells, sprites and model triangles (src/world.rs); stairs become models
+// too. Positions are world
 // units (one cell is 1 by 1); grid geometry must use multiples of 0.1, the grid's precision.
 // Areas and segments belong to a story; story k runs from height k to k + 1, and 0 is the
 // ground story.
@@ -43,7 +44,13 @@ export interface SpritePlacement {
   z: number; // height of its bottom in world units
 }
 
-// A 3D model; it blocks movement only when solid.
+// How a model blocks movement; feet can stand on the top of whatever blocks.
+//   none    - drawn only
+//   box     - one box: the model's footprint, up to its top
+//   surface - the model's top surface, sampled every 0.1, solid down to its bottom
+export type ModelCollision = "none" | "box" | "surface";
+
+// A 3D model; it blocks movement as its collision says.
 export interface ModelPlacement {
   type: "model";
   mesh: number; // id from addMesh
@@ -54,10 +61,30 @@ export interface ModelPlacement {
   height?: number; // scale the model to exactly this tall, in world units
   angle: number; // degrees around the vertical axis; 0 faces the file's front (+Z) towards +y
   color: Color; // 0-1, for triangles without a material colour
-  solid: boolean; // block movement with the model's bounding box; feet can stand on its top
+  collision: ModelCollision;
 }
 
-export type Placement = AreaPlacement | SegmentPlacement | SpritePlacement | ModelPlacement;
+// A compass direction on the grid: north is -y, the way the player spawns facing; east is +x.
+export type Compass = "north" | "east" | "south" | "west";
+
+// A straight, solid flight of stairs from a story's floor up to the floor above. The world
+// builds it as a model: one step per 0.1 of its run, each rising one story divided by the
+// steps, so the run must be at least 1 long (ten steps of 0.1).
+export interface StairsPlacement {
+  type: "stairs";
+  from: { x: number; y: number }; // opposite corners of the footprint; multiples of 0.1
+  to: { x: number; y: number };
+  up: Compass; // the direction the stairs climb
+  story: number; // the story whose floor the bottom step stands on
+  color: Color; // 0-1
+}
+
+export type Placement =
+  | AreaPlacement
+  | SegmentPlacement
+  | SpritePlacement
+  | ModelPlacement
+  | StairsPlacement;
 
 type AreaOptions = Omit<AreaPlacement, "type" | "story"> & { story?: number };
 type SegmentOptions = {
@@ -104,15 +131,25 @@ export const sprite = (
 });
 
 export const model = (
-  options: Omit<ModelPlacement, "type" | "z" | "scale" | "angle" | "color" | "solid"> &
-    Partial<Pick<ModelPlacement, "z" | "scale" | "angle" | "color" | "solid">>
+  options: Omit<ModelPlacement, "type" | "z" | "scale" | "angle" | "color" | "collision"> &
+    Partial<Pick<ModelPlacement, "z" | "scale" | "angle" | "color" | "collision">>
 ): ModelPlacement => ({
   type: "model",
   z: 0,
   scale: 1,
   angle: 0,
   color: [0.8, 0.8, 0.8],
-  solid: false,
+  collision: "none",
+  ...options,
+});
+
+export const stairs = (
+  options: Omit<StairsPlacement, "type" | "story" | "color"> &
+    Partial<Pick<StairsPlacement, "story" | "color">>
+): StairsPlacement => ({
+  type: "stairs",
+  story: 0,
+  color: [0.6, 0.6, 0.58],
   ...options,
 });
 

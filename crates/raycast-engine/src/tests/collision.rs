@@ -30,11 +30,12 @@ fn solids(data: &[f32]) -> CollisionCells {
             bottom: 0.0,
             top: s[4],
         };
-        collision.insert(id as u32, solid);
+        collision.insert(id as u32, vec![solid]);
     }
     collision
 }
 
+// Where one walking step from x/y ends on the 3 by 3 grid, not hovering.
 fn step(
     from: (f32, f32),
     delta: (f32, f32),
@@ -42,7 +43,25 @@ fn step(
     cells: &[u64],
     collision: &CollisionCells,
 ) -> (f32, f32) {
-    walk_step(from.0, from.1, delta.0, delta.1, z, cells, 3, 1, collision)
+    let (x, y, _) = step_with_feet(from, delta, z, cells, collision);
+    (x, y)
+}
+
+// Like step, with the feet height it ends at.
+fn step_with_feet(
+    from: (f32, f32),
+    delta: (f32, f32),
+    z: f32,
+    cells: &[u64],
+    collision: &CollisionCells,
+) -> (f32, f32, f32) {
+    let terrain = Terrain {
+        grid: cells,
+        size: 3,
+        stories: 1,
+        solids: collision,
+    };
+    walk_step(from.0, from.1, z, delta.0, delta.1, false, terrain)
 }
 
 #[test]
@@ -113,10 +132,35 @@ fn feet_at_or_above_a_top_pass_over_it() {
         step((1.7, 1.5), (-0.5, 0.0), 0.25, &grid(INDOORS), &bed),
         (1.2, 1.5)
     );
+    // More than STEP_UP below the top, the bed stops the feet.
     assert_eq!(
-        step((1.7, 1.5), (-0.5, 0.0), 0.2, &grid(INDOORS), &bed),
+        step((1.7, 1.5), (-0.5, 0.0), 0.1, &grid(INDOORS), &bed),
         (1.7, 1.5)
     );
+}
+
+#[test]
+fn feet_climb_onto_tops_up_to_a_step_above_them() {
+    let bed = solids(&BED);
+    // 0.05 under the bed's top: the step ends on it, feet raised to its top.
+    let (x, y, z) = step_with_feet((1.7, 1.5), (-0.5, 0.0), 0.2, &grid(INDOORS), &bed);
+    assert_eq!((x, y), (1.2, 1.5));
+    assert_eq!(z, 0.25);
+    // Feet rise as soon as the player's radius reaches the bed, before the centre does.
+    let (_, _, z) = step_with_feet((1.7, 1.5), (-0.15, 0.0), 0.2, &grid(INDOORS), &bed);
+    assert_eq!(z, 0.25);
+}
+
+#[test]
+fn standing_feet_follow_a_top_down_by_a_step() {
+    let low = solids(&[1.0, 1.0, 1.4, 2.0, 0.05]);
+    // Walking off a 0.05 top lands on the ground at once.
+    let (x, _, z) = step_with_feet((1.2, 1.5), (0.5, 0.0), 0.05, &grid(INDOORS), &low);
+    assert!((x - 1.7).abs() < 1e-6 && z == 0.0);
+    // Off the 0.25 bed the drop is too big: the feet stay up for gravity to bring down.
+    let bed = solids(&BED);
+    let (_, _, z) = step_with_feet((1.2, 1.5), (0.5, 0.0), 0.25, &grid(INDOORS), &bed);
+    assert_eq!(z, 0.25);
 }
 
 #[test]
@@ -160,7 +204,9 @@ fn solid_tops_support_feet_above_them() {
     let here = bed.boxes_in((1, 1), (1, 1));
     assert_eq!(solid_support_at(1.2, 1.5, 0.3, &here), 0.25);
     assert_eq!(solid_support_at(1.2, 1.5, 0.25, &here), 0.25);
-    // Below the top or beside the footprint, feet stand on the ground.
+    // Within the player's radius of the footprint the top still holds the feet up.
+    assert_eq!(solid_support_at(1.55, 1.5, 0.3, &here), 0.25);
+    // Below the top or a radius beside the footprint, feet stand on the ground.
     assert_eq!(solid_support_at(1.2, 1.5, 0.1, &here), 0.0);
     assert_eq!(solid_support_at(1.6, 1.5, 0.3, &here), 0.0);
 }
